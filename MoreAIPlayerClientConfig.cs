@@ -81,10 +81,15 @@ public sealed class MoreAIPlayerClientConfig : ModConfig
     public bool CompanionsRescueWhenOwnerHurt;
 
     // Ordinary companions must not turn a spawn-area base into a mining target merely because a
-    // mining tactic remained selected between summons. The automation companion is deliberately
-    // exempt: autonomous world progression is its explicit purpose.
+    // mining tactic remained selected between summons. Automation has its own smaller,
+    // configurable spawn boundary so it can still gather resources outside the base.
     [DefaultValue(true)]
     public bool ProtectBaseFromCompanionMining;
+
+    [DefaultValue(80)]
+    [Range(0, 200)]
+    [Slider]
+    public int AutomationSpawnMiningProtectionRadius;
 
     // These are companion-owned functional slots, separate from the world's normal accessory
     // progression. Items stay safely stored when the slider is lowered and become active again

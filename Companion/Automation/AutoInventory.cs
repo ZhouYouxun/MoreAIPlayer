@@ -101,10 +101,15 @@ public static class AutoInventory
             Item ground = Main.item[j];
             if (!ground.active || ground.IsAir || ground.noGrabDelay > 0)
                 continue;
+            // Hearts, mana stars and nebula boosters are immediate pickups, not backpack
+            // items. Leave them in the world for the real player's normal pickup pipeline.
+            if (ground.type < ItemID.Sets.IsAPickup.Length && ItemID.Sets.IsAPickup[ground.type])
+                continue;
             if (!reach.Intersects(ground.Hitbox))
                 continue;
             if (wanted is not null && !wanted(ground))
                 continue;
+            using CompanionPickupGlobalItem.ManualPickupScope pickupScope = new(me);
             if (!ItemLoader.CanPickup(ground, me))
                 continue;
 

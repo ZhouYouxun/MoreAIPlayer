@@ -66,6 +66,10 @@ public sealed class AutoActuator
             return false;
         if (slot < 0 || slot >= me.inventory.Length || me.inventory[slot].IsAir)
             return false;
+        Item requested = me.inventory[slot];
+        if (workTile is Point work && (requested.pick > 0 || requested.axe > 0 || requested.hammer > 0) &&
+            CompanionMiningSafety.IsAutomationMiningBlocked(work.X, work.Y))
+            return false;
 
         // Finish the current swing before switching to a different slot.
         if (me.itemAnimation > 0 && me.selectedItem != slot)
@@ -105,7 +109,8 @@ public sealed class AutoActuator
     public bool MoveAndWorkTile(CompanionInstance instance, Player me, CompanionNavigator navigator,
         int slot, Point tile)
     {
-        if (!WorldGen.InWorld(tile.X, tile.Y, 3) || !Main.tile[tile.X, tile.Y].HasTile)
+        if (!WorldGen.InWorld(tile.X, tile.Y, 3) || !Main.tile[tile.X, tile.Y].HasTile ||
+            CompanionMiningSafety.IsAutomationMiningBlocked(tile.X, tile.Y))
             return false;
 
         Vector2 center = new(tile.X * 16f + 8f, tile.Y * 16f + 8f);
@@ -129,7 +134,8 @@ public sealed class AutoActuator
     public bool MoveAndWorkWall(CompanionInstance instance, Player me, CompanionNavigator navigator,
         int slot, Point wall)
     {
-        if (!WorldGen.InWorld(wall.X, wall.Y, 3) || Main.tile[wall.X, wall.Y].WallType == WallID.None)
+        if (!WorldGen.InWorld(wall.X, wall.Y, 3) || Main.tile[wall.X, wall.Y].WallType == WallID.None ||
+            CompanionMiningSafety.IsAutomationMiningBlocked(wall.X, wall.Y))
             return false;
         Vector2 center = new(wall.X * 16f + 8f, wall.Y * 16f + 8f);
         Item tool = me.inventory[slot];

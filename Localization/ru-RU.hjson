@@ -106,6 +106,11 @@ Mods: {
 					Tooltip: Когда включено, спутники не считают разрушаемыми блоки в пределах 200 клеток от точки появления мира.
 				}
 
+				AutomationSpawnMiningProtectionRadius: {
+					// Label: Automation spawn mining protection radius
+					// Tooltip: The automation-book companion cannot mine blocks, trees or walls within this radius of world spawn, in tiles. Default: 80; 0 disables it. Ordinary companion base protection is separate.
+				}
+
 				ExtraAccessorySlots: {
 					Label: "[i:CelestialShell] Дополнительные слоты аксессуаров"
 					Tooltip: Позволяет спутникам экипировать больше аксессуаров.
@@ -340,6 +345,9 @@ Mods: {
 			WeaponOnly: Только активное боевое оружие
 			RightClick: ПКМ
 			LeftClick: ЛКМ
+			// RogueStealthOnly: Stealth only
+			// RogueNormalOnly: Normal only
+			// RogueAttackModeHint: Saved per weapon. Normal only disables stealth strikes. Stealth only requires stealth-granting equipment and waits for a full gauge.
 			DecisionStealth: Решение: скрытность
 			DecisionNormal: Решение: обычная атака
 			Ammo: Боеприпасы

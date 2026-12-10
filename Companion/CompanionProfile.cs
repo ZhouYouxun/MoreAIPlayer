@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Xna.Framework;
 using MoreAIPlayer.Companion.Automation;
 using MoreAIPlayer.Companion.Commands;
@@ -198,6 +199,14 @@ public sealed class CompanionProfile
 
     /// <summary>潜伏 mode: with a rogue weapon, wait for full Calamity stealth before every attack.</summary>
     public bool RogueStealthWait = true;
+    private readonly Dictionary<string, bool> rogueAttackModes = [];
+
+    public bool UsesRogueStealth(Item weapon) =>
+        rogueAttackModes.TryGetValue(CompanionWeaponOverrides.ItemKey(weapon), out bool stealth)
+            ? stealth : RogueStealthWait;
+
+    public void ToggleRogueAttackMode(Item weapon) =>
+        rogueAttackModes[CompanionWeaponOverrides.ItemKey(weapon)] = !UsesRogueStealth(weapon);
 
     private readonly HashSet<string> preferAltUseWeapons = [];
 
@@ -548,6 +557,8 @@ public sealed class CompanionProfile
             [nameof(PantsColor)] = SaveColor(PantsColor),
             [nameof(ShoeColor)] = SaveColor(ShoeColor),
             [nameof(RogueStealthWait)] = RogueStealthWait,
+            ["RogueAttackModes"] = rogueAttackModes.Select(pair => new TagCompound
+                { ["Weapon"] = pair.Key, ["Stealth"] = pair.Value }).ToList(),
             [nameof(Mode)] = (int)Mode,
             [nameof(WorkMode)] = (int)WorkMode,
             [nameof(IdleCommand)] = (int)IdleCommand,
@@ -641,6 +652,13 @@ public sealed class CompanionProfile
             foreach (string key in tag.GetList<string>("PreferAltUseWeapons"))
                 profile.preferAltUseWeapons.Add(key);
         }
+        if (tag.ContainsKey("RogueAttackModes"))
+            foreach (TagCompound entry in tag.GetList<TagCompound>("RogueAttackModes").Take(128))
+            {
+                string key = entry.GetString("Weapon");
+                if (!string.IsNullOrWhiteSpace(key) && key.Length <= 256)
+                    profile.rogueAttackModes[key] = entry.GetBool("Stealth");
+            }
         if (tag.ContainsKey(nameof(AutoState)))
             profile.AutoState = AutoCompanionState.Load(tag.GetCompound(nameof(AutoState)));
         if (tag.ContainsKey(nameof(ChargeReleaseTicks)))

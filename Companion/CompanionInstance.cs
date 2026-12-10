@@ -21,6 +21,7 @@ public sealed class CompanionInstance
     public CompanionBrain Brain { get; } = new();
     internal CompanionMountController MountController { get; } = new();
     internal CompanionChargeController ChargeController { get; } = new();
+    internal CompanionBuffTimers BuffTimers { get; } = new();
 
     private Automation.AutoCompanionBrain autoBrain;
 

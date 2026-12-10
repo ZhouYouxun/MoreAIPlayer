@@ -453,6 +453,24 @@ public sealed class CompanionPlayer : ModPlayer
         }
     }
 
+    public override void PreUpdateBuffs()
+    {
+        if (!CompanionRuntimePolicy.CanRunSyntheticPlayers)
+            return;
+        CompanionInstance instance = CompanionEntitySystem.GetBySlot(Player.whoAmI);
+        if (instance is not null && ReferenceEquals(instance.Entity, Player))
+            instance.BuffTimers.Update(Player);
+    }
+
+    public override void PostUpdateBuffs()
+    {
+        if (!CompanionRuntimePolicy.CanRunSyntheticPlayers)
+            return;
+        CompanionInstance instance = CompanionEntitySystem.GetBySlot(Player.whoAmI);
+        if (instance is not null && ReferenceEquals(instance.Entity, Player))
+            instance.BuffTimers.RemoveExpired(Player);
+    }
+
     public override bool CanHitNPC(NPC target)
     {
         if (target is null || target.catchItem <= 0)
@@ -749,7 +767,7 @@ public sealed class CompanionPlayer : ModPlayer
         for (int i = 0; i < Player.inventory.Length; i++)
         {
             Item item = Player.inventory[i];
-            if (item is not null && !item.IsAir && item.potion && item.healMana > 0)
+            if (item is not null && !item.IsAir && CompanionSlotRules.IsManaPotion(item))
                 return true;
         }
         return false;

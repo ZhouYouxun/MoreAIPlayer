@@ -1,5 +1,6 @@
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.GameInput;
 
 namespace MoreAIPlayer.Companion;
 
@@ -38,6 +39,12 @@ internal static class VirtualPlayerExecutionContext
             Main.myPlayer = player.whoAmI;
             Main.mouseLeft = wantsUseItem && !wantsAltUse;
             Main.mouseRight = wantsUseItem && wantsAltUse;
+            Main.mouseLeftRelease = !Main.mouseLeft || player.releaseUseItem;
+            Main.mouseRightRelease = !Main.mouseRight || player.releaseUseItem;
+            // Some holdouts read Trigger.Current rather than Main.mouseLeft/Right. Give
+            // both APIs the same virtual button state, restoring them on every scope exit.
+            PlayerInput.Triggers.Current.MouseLeft = Main.mouseLeft;
+            PlayerInput.Triggers.Current.MouseRight = Main.mouseRight;
 
             SetMouseForWorldAim(player, safeAim);
 
@@ -79,6 +86,10 @@ internal static class VirtualPlayerExecutionContext
         private readonly int mouseY;
         private readonly bool mouseLeft;
         private readonly bool mouseRight;
+        private readonly bool triggerLeft;
+        private readonly bool triggerRight;
+        private readonly bool mouseLeftRelease;
+        private readonly bool mouseRightRelease;
         private readonly int tileTargetX;
         private readonly int tileTargetY;
 
@@ -90,6 +101,10 @@ internal static class VirtualPlayerExecutionContext
             this.mouseY = mouseY;
             this.mouseLeft = mouseLeft;
             this.mouseRight = mouseRight;
+            triggerLeft = PlayerInput.Triggers.Current.MouseLeft;
+            triggerRight = PlayerInput.Triggers.Current.MouseRight;
+            mouseLeftRelease = Main.mouseLeftRelease;
+            mouseRightRelease = Main.mouseRightRelease;
             this.tileTargetX = tileTargetX;
             this.tileTargetY = tileTargetY;
         }
@@ -110,6 +125,10 @@ internal static class VirtualPlayerExecutionContext
             Main.mouseY = mouseY;
             Main.mouseLeft = mouseLeft;
             Main.mouseRight = mouseRight;
+            PlayerInput.Triggers.Current.MouseLeft = triggerLeft;
+            PlayerInput.Triggers.Current.MouseRight = triggerRight;
+            Main.mouseLeftRelease = mouseLeftRelease;
+            Main.mouseRightRelease = mouseRightRelease;
             Player.tileTargetX = tileTargetX;
             Player.tileTargetY = tileTargetY;
         }

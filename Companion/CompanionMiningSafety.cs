@@ -9,14 +9,23 @@ public static class CompanionMiningSafety
 {
     public const int BaseProtectionRadiusTiles = 200;
 
+    public static bool IsAutomationMiningBlocked(int tileX, int tileY)
+    {
+        int radius = System.Math.Clamp(
+            MoreAIPlayerClientConfig.Current?.AutomationSpawnMiningProtectionRadius ?? 80, 0, 200);
+        long dx = tileX - Main.spawnTileX;
+        long dy = tileY - Main.spawnTileY;
+        return radius > 0 && dx * dx + dy * dy <= (long)radius * radius;
+    }
+
     /// <summary>
     /// Whether this mining target is inside the protected circle around the world's generation
-    /// spawn. Automation companions are the one explicit exception and may progress normally.
+    /// spawn. Automation uses its own configurable radius.
     /// </summary>
     public static bool IsMiningBlocked(CompanionInstance instance, int tileX, int tileY)
     {
         if (instance?.IsAutoIdentity == true)
-            return false;
+            return IsAutomationMiningBlocked(tileX, tileY);
         if (MoreAIPlayerClientConfig.Current?.ProtectBaseFromCompanionMining == false)
             return false;
 

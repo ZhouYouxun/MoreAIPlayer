@@ -1,0 +1,215 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using Microsoft.Xna.Framework;
+using MoreAIPlayer.Companion;
+using MoreAIPlayer.Companion.Automation;
+using Terraria;
+using Terraria.GameInput;
+using Terraria.ID;
+
+internal static class Harness
+{
+    public static void Main(string[] args)
+    {
+        var libraries = Directory.EnumerateFiles(Path.Combine(args[0], "Libraries"), "*.dll", SearchOption.AllDirectories)
+            .Where(p => !p.Contains("Native") && !p.Contains("runtime"))
+            .GroupBy(Path.GetFileNameWithoutExtension).ToDictionary(g => g.Key, g => g.First());
+        libraries["tModLoader"] = Path.Combine(args[0], "tModLoader.dll");
+        libraries["MoreAIPlayer"] = args[1];
+        AssemblyLoadContext.Default.Resolving += (context, name) => libraries.TryGetValue(name.Name, out var path)
+            ? context.LoadFromAssemblyPath(path) : null;
+        Checks.Run(args.Length > 2 ? args[2] : "");
+    }
+}
+
+internal static class Checks
+{
+    private static int passed;
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+        passed++;
+    }
+    private static Item Stack(int type, int count = 1) => new Item { type = type, stack = count, maxStack = 9999, active = true, width = 16, height = 16 };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Run(string thoriumAssembly)
+    {
+        Terraria.Program.SavePath = Path.Combine(AppContext.BaseDirectory, "test-save");
+        Directory.CreateDirectory(Terraria.Program.SavePath);
+        Terraria.Main.dedServ = true;
+        Terraria.Main.netMode = NetmodeID.SinglePlayer;
+        Terraria.Main.myPlayer = 0;
+        // These serializers are normally registered while tML loads its built-in mod.
+        Type serializer = typeof(Terraria.Main).Assembly.GetType("Terraria.ModLoader.IO.TagSerializer");
+        MethodInfo addSerializer = serializer.GetMethod("AddSerializer", BindingFlags.Static | BindingFlags.NonPublic);
+        foreach (string name in new[] { "BoolTagSerializer", "UShortTagSerializer", "UIntTagSerializer", "ULongTagSerializer", "Vector2TagSerializer", "Vector3TagSerializer", "ColorSerializer", "Point16Serializer", "PointSerializer", "RectangleSerializer", "VersionSerializer" })
+            addSerializer.Invoke(null, new[] { Activator.CreateInstance(typeof(Terraria.Main).Assembly.GetType("Terraria.ModLoader.IO." + name), true) });
+        foreach (int type in new[] { ItemID.CopperCoin, ItemID.SilverCoin, ItemID.GoldCoin, ItemID.PlatinumCoin })
+        {
+            Item coin = Stack(type); coin.damage = 100;
+            Check(!CompanionSlotRules.IsAllowedWeapon(coin) && !CompanionSlotRules.IsRegularWeapon(coin) &&
+                !CompanionSlotRules.IsGuardWeapon(coin), "Coin accepted as a standalone weapon");
+        }
+        Item bullet = Stack(ItemID.MusketBall); bullet.damage = 7; bullet.ammo = AmmoID.Bullet;
+        Check(!CompanionSlotRules.IsRegularWeapon(bullet), "Ammo accepted as weapon");
+        Item grenade = Stack(ItemID.Grenade); grenade.damage = 60; grenade.useStyle = ItemUseStyleID.Swing;
+        grenade.DamageType = Terraria.ModLoader.DamageClass.Ranged;
+        Check(CompanionSlotRules.IsRegularWeapon(grenade), "Real throwing weapon rejected");
+        Item mana = Stack(ItemID.LesserManaPotion); mana.healMana = 50; mana.consumable = true; mana.potion = false;
+        Check(CompanionSlotRules.IsManaPotion(mana), "Vanilla-style mana potion rejected");
+        Item food = Stack(ItemID.Apple); food.consumable = true;
+        Check(!CompanionSlotRules.IsManaPotion(food), "Food accepted as mana potion");
+        Check(!CompanionModBridge.IsRogueWeapon(grenade), "Unrelated class treated as a Calamity rogue weapon");
+        int whipProjectile = Array.FindIndex(ProjectileID.Sets.IsAWhip, value => value);
+        Item whip = Stack(ItemID.BlandWhip); whip.shoot = whipProjectile;
+        whip.DamageType = Terraria.ModLoader.DamageClass.Summon;
+        Check(CompanionWeaponBehaviors.IsCloseCombatWeapon(whip), "Summon-class whip was treated as a long-range gun");
+
+        // No graphics, world loading, actual save files or hooks are required for these checks.
+        Player ai = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player));
+        ai.whoAmI = 1; ai.active = true; ai.width = 20; ai.height = 40; ai.position = new Vector2(100f);
+        ai.mount = new Mount(); ai.gravDir = 1f;
+        ai.buffType = new int[Player.MaxBuffs]; ai.buffTime = new int[Player.MaxBuffs];
+        Player owner = (Player)RuntimeHelpers.GetUninitializedObject(typeof(Player)); owner.whoAmI = 0; owner.active = true;
+        Terraria.Main.player[0] = owner; Terraria.Main.player[1] = ai;
+        NPC largeEnemy = (NPC)RuntimeHelpers.GetUninitializedObject(typeof(NPC));
+        largeEnemy.position = new Vector2(160f, 100f); largeEnemy.width = 200; largeEnemy.height = 40;
+        Check(Math.Abs(CompanionWeaponBehaviors.DistanceToTarget(ai, largeEnemy) - 50f) < 0.01f,
+            "Melee used a large enemy's center rather than its reachable edge");
+        Item shortRange = Stack(ItemID.Flamethrower); shortRange.shoot = ProjectileID.Flames; shortRange.shootSpeed = 5f;
+        Terraria.ID.ContentSamples.ProjectilesByType.TryGetValue(shortRange.shoot, out Projectile oldSample);
+        Projectile shortShot = (Projectile)RuntimeHelpers.GetUninitializedObject(typeof(Projectile));
+        shortShot.timeLeft = 20;
+        Terraria.ID.ContentSamples.ProjectilesByType[shortRange.shoot] = shortShot;
+        Check(CompanionWeaponBehaviors.GetProjectileUseRange(shortRange) <= 100f, "Short-lived shot kept gun-length standoff");
+        shortShot.timeLeft = 2;
+        Check(CompanionWeaponBehaviors.GetProjectileUseRange(shortRange) > 500f, "Two-tick holdout mistaken for the actual shot's range");
+        if (oldSample is null) Terraria.ID.ContentSamples.ProjectilesByType.Remove(shortRange.shoot);
+        else Terraria.ID.ContentSamples.ProjectilesByType[shortRange.shoot] = oldSample;
+        var instance = new CompanionInstance { Entity = ai, Slot = 1, OwnerWhoAmI = 0, ProfileId = 0, IsAutoIdentity = true };
+        var registry = (IDictionary)typeof(CompanionEntitySystem).GetField("BySlot", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        registry.Add(1, instance);
+        var pickup = new CompanionPickupGlobalItem();
+        Check(!pickup.CanPickup(food, ai) && pickup.CanPickup(food, owner), "Synthetic player stole vanilla item ownership");
+        Type scopeType = typeof(CompanionPickupGlobalItem).GetNestedType("ManualPickupScope", BindingFlags.NonPublic);
+        try
+        {
+            using var scope = (IDisposable)Activator.CreateInstance(scopeType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { ai }, null);
+            Check(pickup.CanPickup(food, ai), "Explicit pickup was blocked");
+            throw new InvalidOperationException("Deliberate nested-scope failure");
+        }
+        catch (InvalidOperationException) { }
+        Check(!pickup.CanPickup(food, ai), "Pickup permission leaked after exception");
+
+        var profile = (CompanionProfile)Activator.CreateInstance(typeof(CompanionProfile), BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { 0 }, null);
+        for (int i = 0; i < profile.Backpack.Length; i++) profile.Backpack[i] = Stack(ItemID.DirtBlock, 9999);
+        Terraria.Main.item = Enumerable.Range(0, Terraria.Main.maxItems + 1).Select(_ => new Item()).ToArray();
+        Item ground = Stack(ItemID.StoneBlock, 20); ground.position = ai.position;
+        Terraria.Main.item[0] = ground;
+        Check(AutoInventory.TryCollectNearby(instance, profile, 3f, null) == -1 && ground.stack == 20,
+            "Full backpack consumed a world item");
+        profile.Backpack[0] = Stack(ItemID.StoneBlock, 9990);
+        Check(AutoInventory.TryCollectNearby(instance, profile, 3f, null) == ItemID.StoneBlock &&
+            profile.Backpack[0].stack == 9999 && ground.stack == 11, "Partial pickup duplicated/lost a stack");
+        profile.Backpack[1].TurnToAir();
+        Item heart = Stack(ItemID.Heart); heart.position = ai.position; Terraria.Main.item[0] = heart;
+        Check(AutoInventory.TryCollectNearby(instance, profile, 3f, null) == -1 && heart.active,
+            "Heart moved into backpack");
+        Item star = Stack(ItemID.Star); star.position = ai.position; Terraria.Main.item[0] = star;
+        Check(AutoInventory.TryCollectNearby(instance, profile, 3f, null) == -1 && star.active,
+            "Mana star moved into backpack");
+
+        profile.Rename("Regression");
+        Item firstWeapon = Stack(ItemID.ThrowingKnife), otherWeapon = Stack(ItemID.Shuriken);
+        Check(profile.UsesRogueStealth(firstWeapon), "Legacy default preference changed");
+        profile.ToggleRogueAttackMode(firstWeapon);
+        Check(!profile.UsesRogueStealth(firstWeapon) && profile.UsesRogueStealth(otherWeapon),
+            "Rogue preferences leaked between weapons");
+        CompanionProfile restored = CompanionProfile.Load(profile.Save());
+        Check(!restored.UsesRogueStealth(firstWeapon) && restored.UsesRogueStealth(otherWeapon),
+            "Rogue preference lost across save/load");
+
+        Terraria.Main.spawnTileX = 300; Terraria.Main.spawnTileY = 200;
+        Check(CompanionMiningSafety.IsAutomationMiningBlocked(300, 200) &&
+            CompanionMiningSafety.IsAutomationMiningBlocked(380, 200) &&
+            !CompanionMiningSafety.IsAutomationMiningBlocked(381, 200) &&
+            !CompanionMiningSafety.IsAutomationMiningBlocked(360, 260), "Spawn protection circle boundary incorrect");
+
+        if (!string.IsNullOrEmpty(thoriumAssembly))
+        {
+            Assembly thorium = AssemblyLoadContext.Default.LoadFromAssemblyPath(thoriumAssembly);
+            Type wandType = thorium.GetType("ThoriumMod.Items.HealerItems.RecoveryWand");
+            object wand = RuntimeHelpers.GetUninitializedObject(wandType);
+            FieldInfo kind = wandType.GetField("healType"), amount = wandType.GetField("healAmount");
+            kind.SetValue(wand, Enum.Parse(kind.FieldType, "Ally")); amount.SetValue(wand, 2);
+            Item spell = Stack(10000); spell.useStyle = ItemUseStyleID.Shoot;
+            typeof(Item).GetProperty("ModItem").SetValue(spell, wand);
+            Check(CompanionSlotRules.IsRegularWeapon(spell), "Installed Thorium healing metadata was not recognized");
+            profile.Hotbar[0] = spell;
+            NPC enemy = (NPC)RuntimeHelpers.GetUninitializedObject(typeof(NPC)); enemy.position = new Vector2(130f);
+            Check(CompanionWeaponBehaviors.SelectWeapon(ai, enemy, profile) == null,
+                "Healing spell selected for attacking an enemy");
+            kind.SetValue(wand, Enum.Parse(kind.FieldType, "Player"));
+            Check(!CompanionSlotRules.IsRegularWeapon(spell), "Self-only spell classified as ally healing");
+            kind.SetValue(wand, Enum.Parse(kind.FieldType, "LifeSteal"));
+            Check(!CompanionSlotRules.IsRegularWeapon(spell), "Life-steal item classified as ally healing");
+            Console.WriteLine("Thorium fixtures: installed RecoveryWand metadata; no loaded-world healing claim.");
+        }
+
+        Type timersType = typeof(CompanionInstance).Assembly.GetType("MoreAIPlayer.Companion.CompanionBuffTimers");
+        object timers = Activator.CreateInstance(timersType, true);
+        MethodInfo update = timersType.GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+        MethodInfo cleanup = timersType.GetMethod("RemoveExpired", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo tick = typeof(Terraria.Main).GetField("_gameUpdateCount", BindingFlags.Static | BindingFlags.NonPublic);
+        void Frame(int number) => tick.SetValue(null, Convert.ChangeType(number, tick.FieldType));
+        ai.buffType[0] = BuffID.OnFire; ai.buffTime[0] = 3;
+        Frame(10); update.Invoke(timers, new object[] { ai });
+        Check(ai.buffTime[0] == 2, "Timed debuff did not advance");
+        update.Invoke(timers, new object[] { ai });
+        Check(ai.buffTime[0] == 2, "Debuff timer advanced twice in one frame");
+        Frame(11); update.Invoke(timers, new object[] { ai });
+        Frame(12); update.Invoke(timers, new object[] { ai }); cleanup.Invoke(timers, new object[] { ai });
+        Check(ai.buffType[0] == 0, "Expired debuff retained its slot");
+        bool original = BuffID.Sets.TimeLeftDoesNotDecrease[BuffID.OnFire];
+        BuffID.Sets.TimeLeftDoesNotDecrease[BuffID.OnFire] = true;
+        ai.buffType[0] = BuffID.OnFire; ai.buffTime[0] = 9;
+        Frame(13); update.Invoke(timers, new object[] { ai });
+        Check(ai.buffTime[0] == 9, "Permanent buff decremented");
+        BuffID.Sets.TimeLeftDoesNotDecrease[BuffID.OnFire] = original;
+        Terraria.Main.netMode = NetmodeID.MultiplayerClient;
+        Frame(14); update.Invoke(timers, new object[] { ai });
+        Check(ai.buffTime[0] == 9, "Singleplayer timer affected multiplayer");
+        Terraria.Main.netMode = NetmodeID.SinglePlayer;
+        Terraria.Main.maxTilesX = 2000; Terraria.Main.maxTilesY = 1200;
+
+        // A holdout may enter a second virtual scope. All input APIs must restore after a throw.
+        Type context = typeof(CompanionInstance).Assembly.GetType("MoreAIPlayer.Companion.VirtualPlayerExecutionContext");
+        MethodInfo enter = context.GetMethod("Enter", BindingFlags.Static | BindingFlags.NonPublic);
+        Terraria.Main.mouseLeft = false; Terraria.Main.mouseRight = false;
+        Terraria.Main.mouseLeftRelease = true; Terraria.Main.mouseRightRelease = false;
+        PlayerInput.Triggers.Current.MouseLeft = false; PlayerInput.Triggers.Current.MouseRight = true;
+        try
+        {
+            using var outer = (IDisposable)enter.Invoke(null, new object[] { ai, new Vector2(200f, 150f), true, false, null });
+            Check(Terraria.Main.myPlayer == 1 && PlayerInput.Triggers.Current.MouseLeft && !PlayerInput.Triggers.Current.MouseRight,
+                "Holdout trigger input was not virtualized");
+            using (var inner = (IDisposable)enter.Invoke(null, new object[] { ai, new Vector2(220f, 150f), true, true, null }))
+                Check(PlayerInput.Triggers.Current.MouseRight && !PlayerInput.Triggers.Current.MouseLeft, "Nested input failed");
+            Check(PlayerInput.Triggers.Current.MouseLeft && !PlayerInput.Triggers.Current.MouseRight, "Nested input did not restore");
+            throw new InvalidOperationException("Deliberate input-scope failure");
+        }
+        catch (InvalidOperationException) { }
+        Check(Terraria.Main.myPlayer == 0 && !Terraria.Main.mouseLeft && !Terraria.Main.mouseRight &&
+            Terraria.Main.mouseLeftRelease && !Terraria.Main.mouseRightRelease &&
+            !PlayerInput.Triggers.Current.MouseLeft && PlayerInput.Triggers.Current.MouseRight, "Virtual input leaked after exception");
+        registry.Clear();
+        Console.WriteLine($"PASS: {passed} behavior checks against the compiled mod (no in-game visual/gameplay claims).");
+    }
+}

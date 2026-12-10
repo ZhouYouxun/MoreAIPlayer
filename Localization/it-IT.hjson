@@ -106,6 +106,11 @@ Mods: {
 					Tooltip: Quando è attiva, i compagni non considerano distruttibili i blocchi entro 200 caselle dal punto di generazione del mondo.
 				}
 
+				AutomationSpawnMiningProtectionRadius: {
+					// Label: Automation spawn mining protection radius
+					// Tooltip: The automation-book companion cannot mine blocks, trees or walls within this radius of world spawn, in tiles. Default: 80; 0 disables it. Ordinary companion base protection is separate.
+				}
+
 				ExtraAccessorySlots: {
 					Label: "[i:CelestialShell] Slot accessori aggiuntivi"
 					Tooltip: Permette ai compagni di equipaggiare più accessori.
@@ -340,6 +345,9 @@ Mods: {
 			WeaponOnly: Solo armi d'attacco attive
 			RightClick: Destro
 			LeftClick: Sinistro
+			// RogueStealthOnly: Stealth only
+			// RogueNormalOnly: Normal only
+			// RogueAttackModeHint: Saved per weapon. Normal only disables stealth strikes. Stealth only requires stealth-granting equipment and waits for a full gauge.
 			DecisionStealth: Decisione: furtività
 			DecisionNormal: Decisione: normale
 			Ammo: Munizioni

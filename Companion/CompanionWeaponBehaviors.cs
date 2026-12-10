@@ -81,7 +81,7 @@ public static class CompanionWeaponBehaviors
             return;
 
         Item weapon = inventory.Hotbar[slot];
-        if (weapon.IsAir || !CompanionSlotRules.IsRegularWeapon(weapon))
+        if (weapon.IsAir || !CompanionSlotRules.IsRegularWeapon(weapon) || CompanionHealingBridge.IsAllyHealingItem(weapon))
             return;
 
         // Staffs are not attack weapons: the brain fires them separately to keep the summon
@@ -149,7 +149,7 @@ public static class CompanionWeaponBehaviors
             if (slot == excludedInventorySlot)
                 continue;
             Item candidate = inventory.Hotbar[slot];
-            if (candidate.IsAir || !CompanionSlotRules.IsRegularWeapon(candidate))
+            if (candidate.IsAir || !CompanionSlotRules.IsRegularWeapon(candidate) || CompanionHealingBridge.IsAllyHealingItem(candidate))
                 continue;
             return MakePlan(slot, candidate);
         }
@@ -209,6 +209,8 @@ public static class CompanionWeaponBehaviors
     {
         float scale = companion?.GetAdjustedItemScale(weapon) ?? weapon.scale;
         float reach = System.Math.Max(44f, System.Math.Max(weapon.width, weapon.height) * scale + 6f);
+        if (IsWhip(weapon))
+            return System.Math.Max(reach, 180f * (companion?.whipRangeMultiplier ?? 1f));
 
         // Spears deal their actual hit through a short-lived projectile. Their item sprite is
         // tiny, so sizing the engagement range from the sprite alone makes a companion walk
@@ -228,6 +230,8 @@ public static class CompanionWeaponBehaviors
     /// </summary>
     public static bool IsCloseCombatWeapon(Item weapon)
     {
+        if (!weapon.IsAir && IsWhip(weapon))
+            return true;
         if (weapon.IsAir || !weapon.CountsAsClass(DamageClass.Melee))
             return false;
         if (weapon.shoot <= ProjectileID.None || !weapon.noMelee)
@@ -235,8 +239,7 @@ public static class CompanionWeaponBehaviors
 
         if (ProjectileID.Sets.IsAWhip.Length > weapon.shoot && ProjectileID.Sets.IsAWhip[weapon.shoot])
             return true;
-        if (ProjectileID.Sets.YoyosMaximumRange.Length > weapon.shoot &&
-            ProjectileID.Sets.YoyosMaximumRange[weapon.shoot] > 0f)
+        if (IsYoyo(weapon))
         {
             return false;
         }
@@ -258,6 +261,37 @@ public static class CompanionWeaponBehaviors
         // and beam-like melee projectiles remain ranged until a mod explicitly gives them a
         // close-combat AI style.
         return weapon.shootSpeed <= 6f && weapon.useTime >= 10;
+    }
+
+    private static bool IsWhip(Item weapon) => weapon.shoot > ProjectileID.None &&
+        weapon.shoot < ProjectileID.Sets.IsAWhip.Length && ProjectileID.Sets.IsAWhip[weapon.shoot];
+
+    private static bool IsYoyo(Item weapon) =>
+        weapon.type < ItemID.Sets.Yoyo.Length && ItemID.Sets.Yoyo[weapon.type] ||
+        weapon.shoot > ProjectileID.None && ContentSamples.ProjectilesByType.TryGetValue(weapon.shoot, out Projectile sample) &&
+            sample.aiStyle == ProjAIStyleID.Yoyo;
+
+    public static float DistanceToTarget(Player player, NPC target)
+    {
+        Vector2 nearest = Vector2.Clamp(player.Center, target.position,
+            target.position + new Vector2(target.width, target.height));
+        return Vector2.Distance(player.Center, nearest);
+    }
+
+    public static float GetProjectileUseRange(Item weapon)
+    {
+        // YoyosMaximumRange has a 200px default even for NON-yoyo projectiles.
+        if (IsYoyo(weapon) && weapon.shoot > ProjectileID.None && weapon.shoot < ProjectileID.Sets.YoyosMaximumRange.Length &&
+            ProjectileID.Sets.YoyosMaximumRange[weapon.shoot] > 0f)
+            return System.Math.Clamp(ProjectileID.Sets.YoyosMaximumRange[weapon.shoot] * 0.85f, 64f, GenericProjectileRange);
+        // Short-lived shots have a real travel limit. Exclude two-tick holdouts, whose own
+        // projectile may only be the weapon body and spawn the actual attack later.
+        if (!weapon.channel && weapon.shootSpeed > 0f &&
+            ContentSamples.ProjectilesByType.TryGetValue(weapon.shoot, out Projectile sample) &&
+            sample.timeLeft is >= 6 and <= 90)
+            return System.Math.Clamp(weapon.shootSpeed * sample.timeLeft * (sample.extraUpdates + 1) * 0.65f,
+                80f, GenericProjectileRange);
+        return GenericProjectileRange;
     }
 
     private static bool HasAmmo(CompanionProfile inventory, int ammoType)

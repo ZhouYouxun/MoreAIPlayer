@@ -185,6 +185,7 @@ public sealed class CompanionEntitySystem : ModSystem
     {
         ReleaseAll();
         AI.CompanionMountController.ClearBuffLookup();
+        CompanionHealingBridge.Clear();
         CompanionModBridge.ClearCaches();
         CompanionWeaponOverrides.ClearCaches();
         ResetRuntimeState();
@@ -784,6 +785,12 @@ public sealed class CompanionEntitySystem : ModSystem
             aimWorld = instance.AimWorld;
             wantsUseItem = instance.WantsUseItem;
             wantsAltUse = instance.WantsAltUse;
+            if (wantsUseItem && instance.TryGetContext(out _, out CompanionProfile attackProfile) &&
+                !CompanionModBridge.PrepareRogueAttack(self, attackProfile))
+            {
+                wantsUseItem = false;
+                self.controlUseItem = false;
+            }
         }
         else if (Hunter.HunterSystem.GetBySlot(self.whoAmI) is Hunter.HunterInstance hunter && ReferenceEquals(hunter.Entity, self))
         {

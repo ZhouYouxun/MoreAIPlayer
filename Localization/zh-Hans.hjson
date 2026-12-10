@@ -106,6 +106,11 @@ Mods: {
 					Tooltip: 开启后出生点周围200格内的方块将不会被伙伴视为可破坏方块
 				}
 
+				AutomationSpawnMiningProtectionRadius: {
+					Label: 自动玩家出生点禁挖半径
+					Tooltip: 自动书伙伴不会挖掘此半径内的方块、树木和墙壁（单位：格）；默认80，设为0关闭。普通伙伴的基地保护独立生效。
+				}
+
 				ExtraAccessorySlots: {
 					Label: "[i:CelestialShell] 额外配饰栏"
 					Tooltip: 允许给伙伴安装更多的配饰
@@ -343,9 +348,12 @@ Mods: {
 			ManaPotionOnly: 这里只能放魔力恢复药水
 			SummonWeaponOnly: 仆从位：只能放仆从召唤杖（哨兵杖和鞭子不算）
 			SentryWeaponOnly: 哨兵位：只能放哨兵召唤杖
-			WeaponOnly: 这里只能放普通攻击武器
+			WeaponOnly: 可放普通攻击武器或瑟银的友方治疗法术
 			RightClick: 右键
 			LeftClick: 左键
+			RogueStealthOnly: 仅潜伏
+			RogueNormalOnly: 仅普攻
+			RogueAttackModeHint: 按武器保存。仅普攻会禁用潜伏攻击；仅潜伏需要可积累潜伏值的装备，并等待潜伏充满。
 			DecisionStealth: 决策：潜伏
 			DecisionNormal: 决策：普攻
 			Ammo: 弹药

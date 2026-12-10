@@ -71,6 +71,8 @@ public sealed class CompanionThreatAvoidance
     private int avoidanceGrappleTicks;
     private bool mountedForFastFall;
     private bool environmentThreatVisible;
+    private NPC closeCombatTarget;
+    private float closeCombatReach;
 
     public bool Active => plan.Kind != MoveKind.None && planTicks > 0;
     public float CurrentRisk { get; private set; }
@@ -103,12 +105,17 @@ public sealed class CompanionThreatAvoidance
         mountedForFastFall = false;
         environmentThreatVisible = false;
         CurrentRisk = 0f;
+        closeCombatTarget = null;
+        closeCombatReach = 0f;
         StateText = Text("AvoidNoThreat");
     }
 
-    public void Update(CompanionInstance instance, Player owner, CompanionProfile profile)
+    public void Update(CompanionInstance instance, Player owner, CompanionProfile profile,
+        NPC combatTarget = null, float attackReach = 0f)
     {
         Player me = instance.Entity;
+        closeCombatTarget = combatTarget is { active: true } && attackReach > 0f ? combatTarget : null;
+        closeCombatReach = attackReach;
         if (!me.active || me.dead)
         {
             Reset(me);
@@ -130,7 +137,9 @@ public sealed class CompanionThreatAvoidance
 
         GatherThreats(me);
         MoveCandidate stay = new(MoveKind.None, Vector2.Zero);
-        CurrentRisk = Evaluate(me, owner, stay);
+        // GatherThreats already checked nearby damaging tiles. With no visible hazard,
+        // skip the fourteen-step collision prediction entirely.
+        CurrentRisk = VisibleThreats == 0 ? 0f : Evaluate(me, owner, stay);
 
         if (VisibleThreats == 0 || CurrentRisk < NoticeRisk)
         {
@@ -159,7 +168,7 @@ public sealed class CompanionThreatAvoidance
 
         BuildCandidates(me, profile);
         MoveCandidate best = stay;
-        float bestScore = Evaluate(me, owner, stay);
+        float bestScore = CurrentRisk;
 
         foreach (MoveCandidate candidate in candidates)
         {
@@ -373,6 +382,20 @@ public sealed class CompanionThreatAvoidance
             foreach (NPC npc in hostileNpcs)
             {
                 Vector2 npcCenter = npc.Center + npc.velocity * ticks;
+                if (ReferenceEquals(npc, closeCombatTarget))
+                {
+                    // A swordsman must enter reach. The old 120px danger halo made that
+                    // impossible even against a lone slime. Still avoid actual body contact
+                    // in the immediate future; projectiles and terrain retain full prediction.
+                    if (ticks <= 12)
+                    {
+                        float dx = Math.Max(0f, Math.Abs(futureCenter.X - npcCenter.X) - (me.width + npc.width) * 0.5f);
+                        float dy = Math.Max(0f, Math.Abs(futureCenter.Y - npcCenter.Y) - (me.height + npc.height) * 0.5f);
+                        if (dx == 0f && dy == 0f)
+                            risk += 760f + Math.Min(npc.damage, 400);
+                    }
+                    continue;
+                }
                 float radius = Math.Max(npc.width, npc.height) * 0.55f +
                     Math.Max(me.width, me.height) * 0.5f + 14f;
                 float distance = Vector2.Distance(futureCenter, npcCenter);
@@ -380,6 +403,14 @@ public sealed class CompanionThreatAvoidance
                     risk += 760f + Math.Min(npc.damage, 400);
                 else if (distance < radius + 120f)
                     risk += (radius + 120f - distance) * 0.42f;
+            }
+
+            if (closeCombatTarget is not null)
+            {
+                Vector2 targetCenter = closeCombatTarget.Center + closeCombatTarget.velocity * ticks;
+                float gap = Math.Max(0f, Vector2.Distance(futureCenter, targetCenter) -
+                    Math.Max(closeCombatTarget.width, closeCombatTarget.height) * 0.5f - closeCombatReach);
+                risk += Math.Min(gap, 200f) * 0.18f;
             }
 
             // Avoid escape paths that abandon a living owner, but survival always outweighs

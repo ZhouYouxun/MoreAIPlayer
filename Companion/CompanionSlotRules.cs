@@ -6,13 +6,19 @@ namespace MoreAIPlayer.Companion;
 
 public static class CompanionSlotRules
 {
+    // Ammo damage is a contribution to a weapon, not permission to swing the ammo itself.
+    // Keep real consumable weapons (throwing knives, grenades, rogue weapons) usable.
+    public static bool IsAmmoOnly(Item item) =>
+        item.type is ItemID.CopperCoin or ItemID.SilverCoin or ItemID.GoldCoin or ItemID.PlatinumCoin ||
+        item.ammo > AmmoID.None && item.useStyle == ItemUseStyleID.None;
+
     public static bool IsAllowedWeapon(Item item)
     {
         if (item.IsAir)
             return true;
 
         bool tool = item.pick > 0 || item.axe > 0 || item.hammer > 0;
-        return item.damage > 0 || tool;
+        return item.damage > 0 && !IsAmmoOnly(item) || tool;
     }
 
     /// <summary>One of the three priority attack slots: active weapons, but not persistent
@@ -23,7 +29,8 @@ public static class CompanionSlotRules
         if (item.IsAir)
             return true;
         bool tool = item.pick > 0 || item.axe > 0 || item.hammer > 0;
-        return item.damage > 0 && !tool && !CompanionWeaponBehaviors.IsSummonStaff(item);
+        return !tool && (item.damage > 0 && !IsAmmoOnly(item) && !CompanionWeaponBehaviors.IsSummonStaff(item) ||
+            CompanionHealingBridge.IsAllyHealingItem(item));
     }
 
     /// <summary>
@@ -38,7 +45,7 @@ public static class CompanionSlotRules
             return true;
 
         bool tool = item.pick > 0 || item.axe > 0 || item.hammer > 0;
-        return item.damage > 0 && !tool;
+        return item.damage > 0 && !IsAmmoOnly(item) && !tool;
     }
 
     /// <summary>
@@ -82,7 +89,7 @@ public static class CompanionSlotRules
         item.IsAir || item.potion && item.healLife > 0;
 
     public static bool IsManaPotion(Item item) =>
-        item.IsAir || item.potion && item.healMana > 0;
+        item.IsAir || item.healMana > 0 && item.consumable;
 
     /// <summary>
     /// How many of the profile's accessory slots the current world actually grants. Companions

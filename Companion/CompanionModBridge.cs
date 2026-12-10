@@ -167,9 +167,29 @@ public static class CompanionModBridge
     }
 
     /// <summary>True for Calamity rogue weapons (RogueDamageClass or subclasses).</summary>
+    public static bool PrepareRogueAttack(Player player, CompanionProfile profile)
+    {
+        if (!IsRogueWeapon(player.HeldItem))
+            return true;
+        if (!TryGetRogueStealth(player, out float stealth, out float maximum))
+            return !profile.UsesRogueStealth(player.HeldItem);
+        if (profile.UsesRogueStealth(player.HeldItem))
+            return maximum > 0f && stealth >= maximum * 0.995f;
+
+        // Not waiting is insufficient: an idle companion can already have full stealth.
+        // Clear only this companion's current gauge before the normal item-use hooks run.
+        foreach (ModPlayer modPlayer in player.ModPlayers)
+            if (StealthFieldsByType.TryGetValue(modPlayer.GetType(), out var fields) && fields.Stealth is not null)
+                TrySet(fields.Stealth, modPlayer, 0f);
+        return true;
+    }
+
     public static bool IsRogueWeapon(Item item)
     {
-        string damageClass = item.DamageType?.GetType().FullName;
-        return damageClass is not null && damageClass.Contains("Rogue");
+        for (System.Type type = item.DamageType?.GetType(); type is not null; type = type.BaseType)
+            if (type.Namespace?.StartsWith("CalamityMod", System.StringComparison.Ordinal) == true &&
+                type.Name.Contains("Rogue"))
+                return true;
+        return false;
     }
 }

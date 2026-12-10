@@ -29,7 +29,16 @@ public static class CompanionManagerPanel
     private const int MaxColumns = 5;
     private const int BorderThick = 2;
 
-    private static readonly Dictionary<int, Player> PreviewsBySlot = [];
+    // Rendering still runs every frame. Rebuilding a dressed Player (including mod reset,
+    // dye and equipment hooks) only needs to run ten times per game second.
+    private const ulong PreviewRefreshTicks = 6;
+    private sealed class PreviewState
+    {
+        internal readonly Player Player = new();
+        internal Player Source;
+        internal ulong NextRefresh;
+    }
+    private static readonly Dictionary<int, PreviewState> PreviewsBySlot = [];
     private static readonly List<CompanionInstance> QuickEntries = [];
     private static readonly List<CompanionInstance> QuickOrdinaryEntries = [];
     private static readonly List<(Rectangle Area, CompanionInstance Instance)> QuickPreviewDraws = [];
@@ -49,6 +58,7 @@ public static class CompanionManagerPanel
     private static Vector2 quickPressPosition;
     private static Vector2 quickDragOffset;
     private static Vector2 quickDragAnchor;
+    private static Vector2 quickDragViewport;
 
     public static bool IsOpen => open;
 
@@ -139,8 +149,10 @@ public static class CompanionManagerPanel
         const int cellSize = 54;
         const int gap = 6;
         const int sideMargin = 24;
-        Vector2 viewport = new Vector2(Main.screenWidth, Main.screenHeight) / Main.UIScale;
-        Vector2 mouse = Vector2.Transform(Main.MouseScreen, Matrix.Invert(Main.UIScaleMatrix));
+        // This interface layer already runs under PlayerInput.SetZoom_UI: both the
+        // viewport and mouse are UI coordinates. Scaling either again separates hits from art.
+        Vector2 viewport = new(Main.screenWidth, Main.screenHeight);
+        Vector2 mouse = Main.MouseScreen;
         Rectangle mouseRect = new((int)mouse.X, (int)mouse.Y, 2, 2);
         bool leftClick = Main.mouseLeft && Main.mouseLeftRelease;
         int hoveredSlot = -1;
@@ -174,6 +186,7 @@ public static class CompanionManagerPanel
             }
             if (quickPointerDown)
             {
+                quickDragViewport = viewport;
                 ClaimQuickAccessMouse();
                 if (Main.mouseLeft)
                 {
@@ -317,7 +330,7 @@ public static class CompanionManagerPanel
     private static void EndQuickDrag()
     {
         if (quickDragging)
-            CompanionQuickBarPosition.Save(quickDragAnchor, new Vector2(Main.screenWidth, Main.screenHeight) / Main.UIScale);
+            CompanionQuickBarPosition.Save(quickDragAnchor, quickDragViewport);
         quickPointerDown = false;
         quickDragging = false;
         quickPressedSlot = -1;
@@ -644,47 +657,56 @@ public static class CompanionManagerPanel
 
     private static Player GetOrPreparePreview(CompanionInstance instance, Player owner, CompanionProfile profile)
     {
-        if (!PreviewsBySlot.TryGetValue(instance.Slot, out Player preview))
+        ulong now = Main.GameUpdateCount;
+        if (!PreviewsBySlot.TryGetValue(instance.Slot, out PreviewState state) ||
+            !ReferenceEquals(state.Source, instance.Entity))
         {
-            preview = new Player();
-            PreviewsBySlot[instance.Slot] = preview;
+            state = new PreviewState { Source = instance.Entity };
+            PreviewsBySlot[instance.Slot] = state;
         }
+        Player preview = state.Player;
 
         using (new Main.CurrentPlayerOverride(preview))
         {
-            preview.whoAmI = -1;
-            preview.name = instance.Entity.name;
-            preview.dead = false;
-            preview.direction = 1;
-            preview.gravDir = 1f;
-            preview.selectedItem = 0;
-            preview.inventory[0].TurnToAir();
-            profile.ApplyAppearanceTo(preview, owner);
-
-            for (int i = 0; i < CompanionPlayer.ArmorSize; i++)
+            if (now >= state.NextRefresh)
             {
-                preview.armor[i] = CompanionProfile.NormalizeEmptyEquipment(profile.Armor[i]).Clone();
-                preview.armor[10 + i] = CompanionProfile.NormalizeEmptyEquipment(profile.Vanity[i]).Clone();
-                preview.dye[i] = profile.Dyes[i].Clone();
-            }
+                preview.whoAmI = -1;
+                preview.name = instance.Entity.name;
+                preview.dead = false;
+                preview.direction = 1;
+                preview.gravDir = 1f;
+                preview.selectedItem = 0;
+                preview.inventory[0].TurnToAir();
+                profile.ApplyAppearanceTo(preview, owner);
 
-            preview.ResetEffects();
-            preview.ResetVisibleAccessories();
-            // Mirrors CompanionInstance.BindProfile: a locked accessory slot contributes nothing,
-            // so the preview shows the same silhouette the live companion actually has.
-            int unlockedAccessories = CompanionSlotRules.UnlockedAccessorySlots();
-            for (int i = 0; i < CompanionPlayer.AccessorySize; i++)
-            {
-                Item accessory = profile.AccessoryForSlot(i, unlockedAccessories);
-                preview.armor[3 + i] = accessory.Clone();
-                if (!accessory.IsAir)
-                    preview.UpdateVisibleAccessory(3 + i, accessory);
+                for (int i = 0; i < CompanionPlayer.ArmorSize; i++)
+                {
+                    preview.armor[i] = CompanionProfile.NormalizeEmptyEquipment(profile.Armor[i]).Clone();
+                    preview.armor[10 + i] = CompanionProfile.NormalizeEmptyEquipment(profile.Vanity[i]).Clone();
+                    preview.dye[i] = profile.Dyes[i].Clone();
+                }
+
+                preview.ResetEffects();
+                preview.ResetVisibleAccessories();
+                // Mirrors CompanionInstance.BindProfile: a locked accessory slot contributes nothing,
+                // so the preview shows the same silhouette the live companion actually has.
+                int unlockedAccessories = CompanionSlotRules.UnlockedAccessorySlots();
+                for (int i = 0; i < CompanionPlayer.AccessorySize; i++)
+                {
+                    Item accessory = profile.AccessoryForSlot(i, unlockedAccessories);
+                    preview.armor[3 + i] = accessory.Clone();
+                    if (!accessory.IsAir)
+                        preview.UpdateVisibleAccessory(3 + i, accessory);
+                }
+
+                preview.UpdateDyes();
+                preview.PlayerFrame();
+                // Advance only after successful preparation. A failed mod hook must not leave
+                // a half-prepared portrait cached as a successfully refreshed one.
+                state.NextRefresh = now + PreviewRefreshTicks;
             }
 
             preview.UpdateMiscCounter();
-            preview.UpdateDyes();
-            preview.PlayerFrame();
-
             // Same idle-walk cycle vanilla UICharacter uses for animated previews.
             int frame = (int)(Main.GlobalTimeWrappedHourly / 0.07f) % 14 + 6;
             preview.bodyFrame.Y = preview.legFrame.Y = preview.headFrame.Y = frame * 56;

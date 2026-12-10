@@ -239,11 +239,22 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
             altToggle.Left.Set(Margin + i * SlotStep, 0f);
             altToggle.Top.Set(weaponTopY + CompanionItemSlot.SlotSize + 4f, 0f);
             panel.Append(altToggle);
+
+            CompanionToggleButton rogueToggle = new(
+                isVisible: () => capturedIndex < CompanionProfile.EndCombatSlot &&
+                    CompanionModBridge.IsRogueWeapon(data.Hotbar[capturedIndex]),
+                getLabel: () => data.UsesRogueStealth(data.Hotbar[capturedIndex]) ? T("RogueStealthOnly") : T("RogueNormalOnly"),
+                onToggle: () => data.ToggleRogueAttackMode(data.Hotbar[capturedIndex]),
+                width: CompanionItemSlot.SlotSize, height: 22f, textScale: 0.52f);
+            rogueToggle.Left.Set(Margin + i * SlotStep, 0f);
+            rogueToggle.Top.Set(weaponTopY + CompanionItemSlot.SlotSize + 28f, 0f);
+            rogueToggle.OnMouseOver += (_, _) => Main.instance.MouseText(T("RogueAttackModeHint"));
+            panel.Append(rogueToggle);
         }
 
         // 潜伏/普攻 switch, visible while the companion wears Calamity rogue armor.
         // ── Group 3: ammo and the dedicated tool slots ───────────────────────────────────
-        const float weaponBottomY = weaponTopY + CompanionItemSlot.SlotSize + 4f + 22f;
+        const float weaponBottomY = weaponTopY + CompanionItemSlot.SlotSize + 4f + 48f;
         const float ammoLabelY = weaponBottomY + GroupGap;
         const float ammoTopY = ammoLabelY + LabelGap;
 

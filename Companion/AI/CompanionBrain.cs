@@ -372,8 +372,9 @@ public sealed class CompanionBrain
             AttackState = CompanionAttackState.HoldLeashed;
         }
 
-        profile.ActiveWeaponSlot = plan?.Slot ?? -1;
-        ChosenWeaponName = plan is null ? string.Empty : plan.Weapon.Name;
+        int healingSlot = TryHealAllies(instance, me, owner, profile);
+        profile.ActiveWeaponSlot = healingSlot >= 0 ? healingSlot : plan?.Slot ?? -1;
+        ChosenWeaponName = healingSlot >= 0 ? profile.Hotbar[healingSlot].Name : plan is null ? string.Empty : plan.Weapon.Name;
 
         // Movement. Attack behaviour (TryAttack) is shared; where the companion stands is what
         // each mode changes.
@@ -461,7 +462,9 @@ public sealed class CompanionBrain
 
         // Survival may temporarily override the movement chosen above, while ordinary combat
         // and aiming continue unless a grapple needs the virtual cursor for this tick.
-        threatAvoidance.Update(instance, owner, profile);
+        threatAvoidance.Update(instance, owner, profile, target,
+            plan is not null && CompanionWeaponBehaviors.IsCloseCombatWeapon(plan.Weapon)
+                ? CompanionWeaponBehaviors.GetMeleeReach(me, plan.Weapon) : 0f);
 
         // A settled garrison companion can brace against knockback by hooking straight down.
         // Threat avoidance owns the hook as soon as danger is noticed.
@@ -507,6 +510,7 @@ public sealed class CompanionBrain
         if (instance.ReviveTicksLeft <= 0)
         {
             instance.ReviveTicksLeft = IsBossFightActive() ? BossReviveTicks : NormalReviveTicks;
+            PlayCompanionDeathEffects(me);
             CompanionEntitySystem.ResetCompanionDamageState(instance);
             if (MoreAIPlayerClientConfig.Current?.UseChatForCompanionReviveTimer == true)
             {
@@ -587,6 +591,18 @@ public sealed class CompanionBrain
         me.headVelocity = Vector2.Zero;
         me.bodyVelocity = Vector2.Zero;
         me.legVelocity = Vector2.Zero;
+    }
+
+    private static void PlayCompanionDeathEffects(Player me)
+    {
+        if (!Main.dedServ)
+            Terraria.Audio.SoundEngine.PlaySound(SoundID.PlayerKilled, me.Center);
+        ResetCorpseGibs(me);
+        // UpdateDead and the normal player renderer already animate these three body parts.
+        // Seed their velocities without invoking KillMe's money, tombstone or save side effects.
+        me.headVelocity = new Vector2(Main.rand.NextFloat(-3f, 3f), -6f);
+        me.bodyVelocity = new Vector2(Main.rand.NextFloat(-2f, 2f), -3f);
+        me.legVelocity = new Vector2(Main.rand.NextFloat(-3f, 3f), -1f);
     }
 
     internal static bool IsBossFightActive()
@@ -902,8 +918,8 @@ public sealed class CompanionBrain
         // Ranged attacks stay at their intended firing distance at first. Only after a sustained
         // miss streak do they step closer, which helps a slow shot blocked by terrain without
         // turning normal guns into melee weapons.
-        float standoffFactor = adaptiveCombat && !isCloseCombat && consecutiveRangedMisses >= 4
-            ? 0.75f
+        float standoffFactor = adaptiveCombat && !isCloseCombat
+            ? MathHelper.Lerp(1f, 0.25f, MathHelper.Clamp(consecutiveRangedMisses / 5f, 0f, 1f))
             : 1f;
         return (isCloseCombat, standoffFactor, aggressionFactor);
     }
@@ -912,7 +928,7 @@ public sealed class CompanionBrain
     /// mode except that a posted companion is leashed to its anchor (see <see cref="Travel"/>).</summary>
     private void PositionForCombat(Player me, NPC target, CompanionWeaponPlan plan, bool adaptiveCombat)
     {
-        float distance = Vector2.Distance(me.Center, target.Center);
+        float distance = CompanionWeaponBehaviors.DistanceToTarget(me, target);
         bool hasLineOfSight = Collision.CanHitLine(me.Center, 1, 1, target.Center, 1, 1);
         (bool isCloseCombat, float standoffFactor, float aggressionFactor) = CombatFactors(me, plan, adaptiveCombat);
 
@@ -929,8 +945,9 @@ public sealed class CompanionBrain
 
         if (plan.UsesProjectile && !isCloseCombat)
         {
-            float standoffMax = RangedStandoffMax * standoffFactor;
-            float standoffMin = RangedStandoffMin * standoffFactor;
+            float useRange = CompanionWeaponBehaviors.GetProjectileUseRange(plan.Weapon);
+            float standoffMax = System.Math.Min(RangedStandoffMax * standoffFactor, useRange * 0.8f);
+            float standoffMin = System.Math.Min(RangedStandoffMin * standoffFactor, standoffMax * 0.45f);
             if (distance > standoffMax || !hasLineOfSight)
             {
                 // Ranged / magic / summon keep their combat layer: an enemy below is never a
@@ -971,7 +988,7 @@ public sealed class CompanionBrain
     /// mode, and layered on top of waypoint travel so a companion shoots what it passes.</summary>
     private void TryAttack(CompanionInstance instance, Player me, NPC target, CompanionWeaponPlan plan, CompanionProfile profile, bool adaptiveCombat)
     {
-        float distance = Vector2.Distance(me.Center, target.Center);
+        float distance = CompanionWeaponBehaviors.DistanceToTarget(me, target);
         bool hasLineOfSight = Collision.CanHitLine(me.Center, 1, 1, target.Center, 1, 1);
         (bool isCloseCombat, float standoffFactor, float aggressionFactor) = CombatFactors(me, plan, adaptiveCombat);
 
@@ -1017,7 +1034,7 @@ public sealed class CompanionBrain
         bool approachingThreat = closingSpeed > 0.8f && distance < 340f;
 
         bool inUseRange = plan.UsesProjectile && !isCloseCombat
-            ? distance <= GenericProjectileUseRange * standoffFactor
+            ? distance <= CompanionWeaponBehaviors.GetProjectileUseRange(plan.Weapon)
             : distance <= CompanionWeaponBehaviors.GetMeleeReach(me, plan.Weapon) * aggressionFactor;
         bool defensiveNoLineOfSight = approachingThreat && (plan.UsesProjectile && !isCloseCombat
             ? distance <= 220f
@@ -1032,7 +1049,7 @@ public sealed class CompanionBrain
 
         // 潜伏 mode: rogue weapons hold fire until Calamity stealth is completely full, so
         // every attack is a stealth strike (attack cadence = stealth charge time).
-        if (profile.RogueStealthWait && CompanionModBridge.IsRogueWeapon(plan.Weapon) &&
+        if (profile.UsesRogueStealth(plan.Weapon) && CompanionModBridge.IsRogueWeapon(plan.Weapon) &&
             CompanionModBridge.TryGetRogueStealth(me, out float stealth, out float stealthMax) &&
             stealthMax > 0f && stealth < stealthMax * 0.995f)
         {
@@ -1089,6 +1106,33 @@ public sealed class CompanionBrain
         pendingAttackWasCloseCombat = isCloseCombat;
         pendingHitSerial = me.GetModPlayer<CompanionPlayer>().CombatHitSerial;
         pendingAttackAge = 0;
+    }
+
+    private int TryHealAllies(CompanionInstance instance, Player me, Player owner, CompanionProfile profile)
+    {
+        if (itemUseClaimedThisTick)
+            return -1;
+        for (int slot = CompanionProfile.FirstCombatSlot; slot < CompanionProfile.EndCombatSlot; slot++)
+        {
+            Item spell = profile.Hotbar[slot];
+            if (instance.IsItemUseBlocked(slot) ||
+                !CompanionHealingBridge.TryGetHealing(spell, out int healing) ||
+                me.itemAnimation > 0 && me.selectedItem != slot)
+                continue;
+            Player ally = CompanionHealingBridge.FindWoundedAlly(instance, owner, healing);
+            if (ally is null || !Collision.CanHitLine(me.Center, 1, 1, ally.Center, 1, 1))
+                continue;
+            // Decelerating healing orbs have shorter reach than bullets. Do not spend every
+            // cast into empty space; ordinary follow/escort movement brings the healer closer.
+            float range = spell.shootSpeed > 0f ? MathHelper.Clamp(spell.shootSpeed * 25f, 140f, 520f) : 160f;
+            if (Vector2.DistanceSquared(me.Center, ally.Center) > range * range)
+                continue;
+            float travel = spell.shootSpeed > 0f ? Vector2.Distance(me.Center, ally.Center) / spell.shootSpeed : 0f;
+            Vector2 aim = ally.Center + ally.velocity * System.Math.Min(travel, 18f);
+            UseHeldItem(instance, me, slot, aim);
+            return itemUseClaimedThisTick ? slot : -1;
+        }
+        return -1;
     }
 
     /// <summary>Navigate toward a goal, clamped to the hold leash while posted so combat chasing

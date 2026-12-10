@@ -211,7 +211,7 @@ public static class AutoResourceController
     private static AutoTaskResult MineTile(AutoContext ctx, AutoGoalId goal, Point? target)
     {
         if (target is not Point tile)
-            return AutoTaskResult.AlternativeRequired;
+            return LeaveProtectedSpawn(ctx) ?? AutoTaskResult.AlternativeRequired;
 
         int pick = AutoInventory.BestToolIndex(ctx.Me, item => item.pick);
         if (pick < 0)
@@ -232,6 +232,8 @@ public static class AutoResourceController
     /// </summary>
     private static AutoTaskResult ProspectDownward(AutoContext ctx, AutoGoalId goal)
     {
+        if (LeaveProtectedSpawn(ctx) is AutoTaskResult leaving)
+            return leaving;
         int pick = AutoInventory.BestToolIndex(ctx.Me, item => item.pick);
         if (pick < 0)
             return AutoTaskResult.AlternativeRequired;
@@ -266,13 +268,27 @@ public static class AutoResourceController
         System.Func<Point, bool> valid, System.Func<System.Func<Point, bool>, Point?> find)
     {
         AutoTaskRuntime runtime = ctx.TaskRuntime;
-        if (runtime.TryGetActiveTarget(goal, valid, out Point active))
+        if (runtime.TryGetActiveTarget(goal,
+                point => !CompanionMiningSafety.IsAutomationMiningBlocked(point.X, point.Y) && valid(point), out Point active))
             return active;
 
-        Point? found = find(point => !runtime.IsTargetRejected(goal, point));
+        Point? found = find(point => !CompanionMiningSafety.IsAutomationMiningBlocked(point.X, point.Y) &&
+            !runtime.IsTargetRejected(goal, point));
         if (found is Point target)
             runtime.SetActiveTarget(goal, target);
         return found;
+    }
+
+    private static AutoTaskResult? LeaveProtectedSpawn(AutoContext ctx)
+    {
+        Point here = ctx.Me.Center.ToTileCoordinates();
+        if (!CompanionMiningSafety.IsAutomationMiningBlocked(here.X, here.Y))
+            return null;
+        int radius = MoreAIPlayerClientConfig.Current?.AutomationSpawnMiningProtectionRadius ?? 80;
+        int sign = here.X < Main.spawnTileX ? -1 : 1;
+        int x = System.Math.Clamp(Main.spawnTileX + sign * (radius + 12), 20, Main.maxTilesX - 20);
+        Vector2 goal = new(x * 16f + 8f, AutoWorldTopology.TraversalCenterY(x, ctx.Me));
+        return AutoWorldTravelController.TravelTo(ctx, goal, 4f);
     }
 
     private static bool IsTileType(Point point, int tileType) =>
@@ -457,7 +473,8 @@ public static class AutoResourceController
         if (!AutoInventory.HasBackpackCapacityFor(ctx.Profile, itemTypes))
             return AutoTaskResult.RetryLater;
 
-        bool Valid(Point point) => WorldGen.InWorld(point.X, point.Y, 5) &&
+        bool Valid(Point point) => !CompanionMiningSafety.IsAutomationMiningBlocked(point.X, point.Y) &&
+            WorldGen.InWorld(point.X, point.Y, 5) &&
             Main.tile[point.X, point.Y].HasTile && Contains(tileTypes, Main.tile[point.X, point.Y].TileType) &&
             WorldGen.CanKillTile(point.X, point.Y);
 
@@ -465,7 +482,8 @@ public static class AutoResourceController
         if (!ctx.TaskRuntime.TryGetActiveTarget(AutoGoalId.UpgradeClassLoadout, Valid, out target))
         {
             Point? indexed = AutoWorldIndexSystem.FindNearest(ctx.Me.Center, tileTypes,
-                p => !ctx.TaskRuntime.IsTargetRejected(AutoGoalId.UpgradeClassLoadout, p));
+                p => !CompanionMiningSafety.IsAutomationMiningBlocked(p.X, p.Y) &&
+                    !ctx.TaskRuntime.IsTargetRejected(AutoGoalId.UpgradeClassLoadout, p));
             if (indexed is not Point found)
                 return AutoWorldIndexSystem.ScanComplete
                     ? AutoTaskResult.AlternativeRequired : AutoExplorationController.Explore(ctx);

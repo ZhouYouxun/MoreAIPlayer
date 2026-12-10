@@ -426,8 +426,8 @@ Require ($itemSlot -match 'Action\s+onChanged' -and
     $brain -match 'NotifyExternalInventoryEdit\(\)[\s\S]{0,420}fieldcraft\.NotifyExternalInventoryEdit' -and
     $selfRescue -match 'NotifyExternalInventoryEdit\(Vector2 currentPosition\)[\s\S]{0,400}returningToCheckpoint\s*=\s*false') `
     'Live backpack insertion/removal no longer forces immediate automation replanning.'
-Require ($uiSystem -match 'BuildStamp\s*=\s*"2026-08-30\s+#53\s+bounded-unarmed-retreat"') `
-    'The live diagnostic build stamp was not advanced with bounded unarmed retreat.'
+Require ($uiSystem -match 'BuildStamp\s*=\s*"2026-10-26\s+#54\s+community-fixes"') `
+    'The live diagnostic build stamp was not advanced with the community fixes.'
 Require ($starterArsenal -match 'DesiredArrowStock\s*=\s*100' -and
     $starterArsenal -match 'ItemID\.WoodenSword' -and
     $starterArsenal -match 'ItemID\.WoodenBow' -and

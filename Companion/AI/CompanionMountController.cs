@@ -12,6 +12,8 @@ internal sealed class CompanionMountController
     private int idleTicks;
     private int retryTicks;
     private int ownedMount = MountID.None;
+    private Microsoft.Xna.Framework.Vector2 lastMountedPosition;
+    private int stalledTicks;
     private static Mount.MountData[] indexedMounts;
     private static readonly HashSet<int> MountBuffs = [];
 
@@ -91,6 +93,9 @@ internal sealed class CompanionMountController
 
         if (me.mount.Active)
         {
+            stalledTicks = moving && Microsoft.Xna.Framework.Vector2.DistanceSquared(me.position, lastMountedPosition) < 1f
+                ? stalledTicks + 1 : 0;
+            lastMountedPosition = me.position;
             // Check ahead as well as overhead, so a tall mount yields to a low tunnel.
             int direction = me.controlLeft ? -1 : me.controlRight ? 1 : 0;
             bool cramped = !me.CanFitSpace(data.heightBoost) || (direction != 0 &&
@@ -98,7 +103,7 @@ internal sealed class CompanionMountController
                     me.width, me.height));
             bool grounded = idleTicks >= 45 && me.velocity.Y == 0f &&
                 Collision.TileCollision(me.position, new Microsoft.Xna.Framework.Vector2(0f, 2f), me.width, me.height).Y < 2f;
-            if (cramped || grounded)
+            if (cramped || grounded || stalledTicks >= 45)
                 Dismount(me);
             else if (idleTicks >= 45 && flying)
                 me.controlDown = true; // land before dismounting instead of dropping out of the sky
@@ -131,5 +136,6 @@ internal sealed class CompanionMountController
             retryTicks = 120;
         }
         ownedMount = MountID.None;
+        stalledTicks = 0;
     }
 }

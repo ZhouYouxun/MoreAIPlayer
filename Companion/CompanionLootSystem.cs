@@ -18,6 +18,26 @@ namespace MoreAIPlayer.Companion;
 /// </summary>
 public sealed class CompanionPickupGlobalItem : GlobalItem
 {
+    private static int manualPickupPlayer = -1;
+
+    // Synthetic players collect explicitly into their saved profile. Vanilla FindOwner must
+    // never reserve a drop for one, even when its temporary Player inventory appears empty.
+    public override bool CanPickup(Item item, Player player) =>
+        !CompanionRuntimePolicy.CanRunSyntheticPlayers ||
+        (!CompanionEntitySystem.IsCompanion(player) && !Hunter.HunterSystem.IsHunter(player)) ||
+        manualPickupPlayer == player.whoAmI;
+
+    internal readonly struct ManualPickupScope : IDisposable
+    {
+        private readonly int previous;
+        internal ManualPickupScope(Player player)
+        {
+            previous = manualPickupPlayer;
+            manualPickupPlayer = player.whoAmI;
+        }
+        public void Dispose() => manualPickupPlayer = previous;
+    }
+
     public override bool InstancePerEntity => true;
 
     public int CandidateOwnerWhoAmI = -1;
@@ -121,8 +141,17 @@ public static class CompanionLootSystem
         Player companion = instance.Entity;
         if (Vector2.DistanceSquared(companion.Center, target.Center) <= PickupReach * PickupReach)
         {
+            using CompanionPickupGlobalItem.ManualPickupScope pickupScope = new(companion);
+            if (!Terraria.ModLoader.ItemLoader.CanPickup(target, companion))
+            {
+                ClearTarget(instance);
+                return false;
+            }
             Item moving = target.Clone();
-            if (!profile.TryAddToBackpack(moving))
+            int before = moving.stack;
+            profile.TryAddToBackpack(moving);
+            int added = before - moving.stack;
+            if (added <= 0)
             {
                 ClearTarget(instance);
                 return false;
@@ -130,8 +159,9 @@ public static class CompanionLootSystem
 
             CompanionPickupGlobalItem pickupData = target.GetGlobalItem<CompanionPickupGlobalItem>();
             pickupData.ReservedCompanionSlot = -1;
-            target.active = false;
-            target.TurnToAir();
+            target.stack -= added;
+            if (target.stack <= 0)
+                target.TurnToAir();
             instance.LootTargetItemIndex = -1;
             instance.LootBragCooldown = Math.Min(instance.LootBragCooldown, FirstBragDelay);
             SoundEngine.PlaySound(SoundID.Grab, companion.Center);
