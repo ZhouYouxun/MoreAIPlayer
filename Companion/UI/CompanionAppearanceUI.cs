@@ -26,7 +26,6 @@ public sealed class CompanionAppearanceUI : UIState, ICompanionPanelState
     ];
 
     private readonly CompanionProfile profile;
-    private readonly int companionSlot;
     private readonly Vector2? initialPanelPosition;
     private DraggableUIPanel panel = null!;
     private UIText sexValue = null!;
@@ -35,10 +34,9 @@ public sealed class CompanionAppearanceUI : UIState, ICompanionPanelState
     private CompanionProfile.AppearanceColor selectedColor = CompanionProfile.AppearanceColor.Hair;
     private UIText selectedColorText = null!;
 
-    public CompanionAppearanceUI(CompanionProfile profile, int companionSlot, Vector2? initialPanelPosition)
+    public CompanionAppearanceUI(CompanionProfile profile, Vector2? initialPanelPosition)
     {
         this.profile = profile;
-        this.companionSlot = companionSlot;
         this.initialPanelPosition = initialPanelPosition;
     }
 
@@ -71,7 +69,7 @@ public sealed class CompanionAppearanceUI : UIState, ICompanionPanelState
         UITextPanel<string> back = CreateButton(T("AppearanceBack"), 88f, 30f, 0.76f);
         back.Left.Set(-172f, 1f);
         back.Top.Set(8f, 0f);
-        back.OnLeftClick += (_, _) => CompanionUISystem.Open(companionSlot);
+        back.OnLeftClick += (_, _) => CompanionUISystem.OpenProfile(profile.Id);
         panel.Append(back);
 
         UIText hint = new(T("AppearanceHint"), 0.7f, false);
@@ -80,7 +78,7 @@ public sealed class CompanionAppearanceUI : UIState, ICompanionPanelState
         hint.Width.Set(-36f, 1f);
         panel.Append(hint);
 
-        CompanionAppearancePreview preview = new(companionSlot);
+        CompanionAppearancePreview preview = new(profile);
         preview.Left.Set(62f, 0f);
         preview.Top.Set(110f, 0f);
         preview.Width.Set(178f, 0f);
@@ -250,7 +248,7 @@ public sealed class CompanionAppearanceUI : UIState, ICompanionPanelState
 
     private void ApplyAndRefresh()
     {
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
+        CompanionInstance companion = CompanionUISystem.FindLive(profile.Id);
         if (companion is not null)
             profile.ApplyAppearanceTo(companion.Entity, Main.LocalPlayer);
         SoundEngine.PlaySound(SoundID.MenuTick with { Volume = 0.55f });
@@ -334,17 +332,23 @@ internal sealed class CompanionRgbSlider : UIElement
 /// <summary>Full vanilla player renderer preview, isolated from world lighting like the game's UI dolls.</summary>
 internal sealed class CompanionAppearancePreview : UIElement
 {
-    private readonly int companionSlot;
+    private readonly CompanionProfile profile;
+    private Player storedPreview;
 
-    public CompanionAppearancePreview(int companionSlot) => this.companionSlot = companionSlot;
+    public CompanionAppearancePreview(CompanionProfile profile) => this.profile = profile;
 
     protected override void DrawSelf(SpriteBatch spriteBatch)
     {
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
-        if (companion is null)
-            return;
-
-        Player entity = companion.Entity;
+        CompanionInstance companion = CompanionUISystem.FindLive(profile.Id);
+        Player entity = companion?.Entity;
+        if (entity is null)
+        {
+            storedPreview ??= new Player();
+            entity = storedPreview;
+            profile.ApplyAppearanceTo(entity, Main.LocalPlayer);
+            entity.direction = 1;
+            entity.PlayerFrame();
+        }
         CalculatedStyle area = GetDimensions();
         bool previousDisplayDoll = entity.isDisplayDollOrInanimate;
         entity.isDisplayDollOrInanimate = true;

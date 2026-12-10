@@ -687,7 +687,7 @@ public sealed class CompanionEntitySystem : ModSystem
         }
         // The mode wheel is driven by held right click; without this, opening it would also read
         // as the double-right-click recall gesture and yank the whole squad to the owner.
-        if (UI.CompanionModeWheel.Active)
+        if (UI.PhantomCommandWheel.Active || UI.CompanionManagerPanel.IsOpen)
             return;
 
         // A player binding takes over the gesture completely. If it is explicitly cleared,
@@ -697,6 +697,8 @@ public sealed class CompanionEntitySystem : ModSystem
             ? MoreAIPlayer.CompanionRescueKeybind.JustPressed
             : freshRightPress;
         DetectRescueDoubleClick(freshRescuePress);
+        if (Main.LocalPlayer.HeldItem?.ModItem is Content.PhantomStaff)
+            return;
 
         // UpdateUI runs between SetZoom_UI and SetZoom_Unscaled, so Main.MouseWorld would be
         // computed from UI-space mouse coordinates and miss the companion whenever the game

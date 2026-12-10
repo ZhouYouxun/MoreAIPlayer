@@ -9,6 +9,7 @@ using System.Runtime.Loader;
 using Microsoft.Xna.Framework;
 using MoreAIPlayer.Companion;
 using MoreAIPlayer.Companion.Automation;
+using MoreAIPlayer.Companion.Content;
 using Terraria;
 using Terraria.GameInput;
 using Terraria.ID;
@@ -210,6 +211,58 @@ internal static class Checks
             Terraria.Main.mouseLeftRelease && !Terraria.Main.mouseRightRelease &&
             !PlayerInput.Triggers.Current.MouseLeft && PlayerInput.Triggers.Current.MouseRight, "Virtual input leaked after exception");
         registry.Clear();
+        var nameCategories = new[] { "Guide", "Merchant", "Nurse", "ArmsDealer", "Dryad", "Mechanic", "GoblinTinkerer",
+            "Goblin", "Wizard", "Stylist", "Angler", "Pirate", "Steampunker", "PartyGirl", "Painter" };
+        Terraria.Localization.LanguageManager.Instance.LoadLanguageFromFileTextJson(System.Text.Json.JsonSerializer.Serialize(
+            nameCategories.ToDictionary(category => category + "Names", _ => new Dictionary<string, string> { ["Test"] = "Test" })), true);
+        Terraria.Main.rand = new Terraria.Utilities.UnifiedRandom(713);
+        ai.hair = 9;
+        ai.hairColor = Color.Cyan;
+        var roster = (CompanionPlayer)new CompanionPlayer().NewInstance(ai);
+        roster.Initialize();
+        CompanionProfile automation = roster.CreateProfile(mirrorOwner: true);
+        automation.BeginAutomation();
+        MethodInfo createOrdinary = typeof(CompanionPlayer).GetMethod("CreateOrdinaryProfile", BindingFlags.Instance | BindingFlags.NonPublic);
+        var first = (CompanionProfile)createOrdinary.Invoke(roster, null);
+        var second = (CompanionProfile)createOrdinary.Invoke(roster, null);
+        Check(first.MirrorsOwnerAppearance && first.Hair == ai.hair && first.HairColor == ai.hairColor &&
+            !second.MirrorsOwnerAppearance, "Automation consumed the first ordinary appearance or later profiles still mirror");
+
+        MethodInfo restore = typeof(CompanionPlayer).GetMethod("RestorePhantomStaffSnapshot", BindingFlags.Instance | BindingFlags.NonPublic);
+        first.Rename("Staff backup");
+        first.Backpack[0] = new Item(ItemID.Torch, 23);
+        first.Armor[0] = new Item(ItemID.IronHelmet);
+        var backup = first.Save();
+        const string legacyIdentity = "test-old-staff";
+        Check((bool)restore.Invoke(roster, new object[] { backup, legacyIdentity }), "Old staff snapshot was rejected");
+        CompanionProfile imported = roster.GetProfileByPhantomStaff(legacyIdentity);
+        Check(imported.Id != first.Id && imported.Name == first.Name && imported.Hair == first.Hair &&
+            imported.Backpack[0].type == ItemID.Torch && imported.Backpack[0].stack == 23 &&
+            imported.Armor[0].type == ItemID.IronHelmet, "Old staff snapshot lost appearance, gear, or inventory");
+        imported.Rename("Newer roster data");
+        int beforeDuplicate = roster.Profiles.Count;
+        Check((bool)restore.Invoke(roster, new object[] { backup, legacyIdentity }) &&
+            roster.Profiles.Count == beforeDuplicate && imported.Name == "Newer roster data",
+            "Duplicate old staff imported again or overwrote the current roster");
+
+        var rosterSave = new Terraria.ModLoader.IO.TagCompound();
+        roster.SaveData(rosterSave);
+        var reopened = (CompanionPlayer)new CompanionPlayer().NewInstance(ai);
+        reopened.Initialize();
+        reopened.LoadData(rosterSave);
+        Check(reopened.Profiles.Count == beforeDuplicate &&
+            reopened.GetProfileByPhantomStaff(legacyIdentity)?.Backpack[0].stack == 23,
+            "Recovered roster did not survive save and reload");
+
+        Item retiredBook = new Item(ItemID.SpellTome);
+        new RetiredCompanionBook().NewInstance(retiredBook).LoadData(new Terraria.ModLoader.IO.TagCompound());
+        Check(retiredBook.IsAir, "The legacy book loader did not empty the old slot");
+        var aliases = (System.Collections.IEnumerable)CustomAttributeData.GetCustomAttributes(typeof(RetiredCompanionBook))
+            .Single(attribute => attribute.AttributeType.Name == "LegacyNameAttribute").ConstructorArguments[0].Value;
+        Check(aliases.Cast<CustomAttributeTypedArgument>().Select(arg => (string)arg.Value).ToHashSet()
+            .SetEquals(new[] { "CompanionDebugger", "CompanionCommandBook", "CompanionBuilderBook" }),
+            "The retired book loader captures the wrong old item names");
+
         Console.WriteLine($"PASS: {passed} behavior checks against the compiled mod (no in-game visual/gameplay claims).");
     }
 }

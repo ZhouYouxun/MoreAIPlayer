@@ -25,6 +25,9 @@ public sealed class CompanionDevelopmentTestSystem : ModSystem
         public int TicksUntilNextStep = 1;
     }
 
+    internal static bool IsTestProfile(int ownerWhoAmI, int profileId) =>
+        run is not null && run.OwnerWhoAmI == ownerWhoAmI && run.ProfileId == profileId;
+
     /// <summary>Starts a run, or stops and cleans up the currently running one.</summary>
     public static bool Toggle(Player owner)
     {

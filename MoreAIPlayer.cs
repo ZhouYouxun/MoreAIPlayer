@@ -35,7 +35,7 @@ namespace MoreAIPlayer
 		/// right-click fallback; Mouse2 is written as a proper localized right-button label.</summary>
 		public static string CompanionRescueKeyDisplayName()
 		{
-			string rightMouse = Language.GetTextValue("Mods.MoreAIPlayer.Items.CompanionDebugger.RescueDefaultKey");
+			string rightMouse = Language.GetTextValue("Mods.MoreAIPlayer.Items.PhantomStaff.RescueDefaultKey");
 			if (CompanionRescueKeybind is null)
 				return rightMouse;
 
@@ -47,6 +47,13 @@ namespace MoreAIPlayer
 			foreach (string key in assigned)
 				labels.Add(key == "Mouse2" ? rightMouse : key);
 			return string.Join(" / ", labels);
+		}
+
+		public static string CompanionWheelKeyDisplayName()
+		{
+			var assigned = CompanionWheelKeybind?.GetAssignedKeys();
+			return assigned is { Count: > 0 } ? string.Join(" / ", assigned) :
+				Language.GetTextValue("Mods.MoreAIPlayer.Items.PhantomStaff.UnboundKey");
 		}
 
 		public override void Unload()

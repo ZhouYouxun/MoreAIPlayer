@@ -21,7 +21,6 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
     private const float ColumnTwo = 210f; // right-hand column, clear of the 3-wide equip block
 
     private readonly CompanionProfile data;
-    private readonly int companionSlot;
     private readonly Vector2? initialPanelPosition;
     private DraggableUIPanel panel = null!;
     private UIText lifeText = null!;
@@ -35,10 +34,9 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
     private CompanionNameTextInput renameInput;
     private UIText renameErrorText;
 
-    public CompanionInventoryUI(CompanionProfile data, int companionSlot, Vector2? initialPanelPosition = null)
+    public CompanionInventoryUI(CompanionProfile data, Vector2? initialPanelPosition = null)
     {
         this.data = data;
-        this.companionSlot = companionSlot;
         this.initialPanelPosition = initialPanelPosition;
     }
 
@@ -307,7 +305,7 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
         dumpButton.OnLeftClick += (_, _) =>
         {
             long before = BackpackContentSignature();
-            CompanionLootSystem.DumpBackpack(companionSlot, Main.LocalPlayer);
+            CompanionLootSystem.DumpBackpack(data, Main.LocalPlayer);
             if (BackpackContentSignature() != before)
             {
                 NotifyInventoryEdited();
@@ -321,7 +319,7 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
         appearanceButton.Height.Set(actionHeight, 0f);
         appearanceButton.Left.Set(-Margin - actionWidth * 3f - actionGap * 2f, 1f);
         appearanceButton.Top.Set(actionTopY, 0f);
-        appearanceButton.OnLeftClick += (_, _) => CompanionUISystem.OpenAppearance(companionSlot, PanelPosition);
+        appearanceButton.OnLeftClick += (_, _) => CompanionUISystem.OpenAppearance(data.Id, PanelPosition);
         panel.Append(appearanceButton);
 
         UITextPanel<string> transferButton = new(
@@ -337,7 +335,7 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
             // its completed-slot count is still zero. Compare the live backpack instead of using
             // that count so taking even one required item immediately invalidates the auto plan.
             long before = BackpackContentSignature();
-            CompanionLootSystem.TransferBackpack(companionSlot, Main.LocalPlayer);
+            CompanionLootSystem.TransferBackpack(data, Main.LocalPlayer);
             if (BackpackContentSignature() != before)
             {
                 NotifyInventoryEdited();
@@ -360,7 +358,7 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
         base.Update(gameTime);
 
         accessoryPageText.SetText(accessoryPage == 0 ? "1 / 2" : "2 / 2");
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
+        CompanionInstance companion = CompanionUISystem.FindLive(data.Id);
         if (companion is not null)
         {
             Player entity = companion.Entity;
@@ -448,7 +446,7 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
         }
 
         data.Rename(renameInput.Text);
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
+        CompanionInstance companion = CompanionUISystem.FindLive(data.Id);
         if (companion is not null)
             companion.Entity.name = data.Name;
         titleText?.SetText(DisplayName());
@@ -532,18 +530,20 @@ public sealed class CompanionInventoryUI : UIState, ICompanionPanelState
 
     private void NotifyInventoryEdited()
     {
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
+        CompanionInstance companion = CompanionUISystem.FindLive(data.Id);
         if (companion?.IsAutoIdentity == true)
             companion.AutoBrain.NotifyExternalInventoryEdit();
     }
 
     private void RefreshEquipmentAppearance()
     {
-        CompanionManagerPanel.InvalidatePreview(companionSlot);
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
+        CompanionInstance companion = CompanionUISystem.FindLive(data.Id);
         if (companion is not null && companion.TryGetContext(out Player owner, out CompanionProfile profile))
+        {
+            CompanionManagerPanel.InvalidatePreview(companion.Slot);
             CompanionFaultGuard.Run("companion equipment appearance", () =>
                 companion.RefreshEquipmentAppearance(owner, profile));
+        }
     }
 
     private long BackpackContentSignature()

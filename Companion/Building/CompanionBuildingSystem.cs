@@ -277,7 +277,7 @@ public sealed class CompanionBuildingSystem : ModSystem
             return false;
 
         CompanionPlayer data = owner.GetModPlayer<CompanionPlayer>();
-        if (!data.BuildTacticActive || data.BuildMode != CompanionBuildMode.BattlePlatform)
+        if (!data.BuildTacticActive || !data.CanBuildWith(instance.ProfileId) || data.BuildMode != CompanionBuildMode.BattlePlatform)
             return false;
 
         if (!HasPendingJobs(owner.whoAmI))
@@ -301,6 +301,7 @@ public sealed class CompanionBuildingSystem : ModSystem
     {
         if (Main.netMode != NetmodeID.SinglePlayer || instance is null || !instance.Entity.active ||
             !ValidOwner(owner) || profile is null || navigator is null ||
+            !owner.GetModPlayer<CompanionPlayer>().CanBuildWith(instance.ProfileId) ||
             !States.TryGetValue(owner.whoAmI, out OwnerBuildState state) || state.Jobs.Count == 0)
         {
             if (instance is not null)

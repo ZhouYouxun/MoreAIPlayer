@@ -17,7 +17,7 @@ public sealed class CompanionUISystem : ModSystem
 
     private UserInterface userInterface;
     private UIState inventoryUI;
-    private int targetSlot = -1;
+    private int profileId = -1;
     private Vector2? inventoryPanelPosition;
     private bool pendingPanelRecovery;
     private bool recoverAppearancePage;
@@ -26,7 +26,7 @@ public sealed class CompanionUISystem : ModSystem
     private bool inactiveRuntimeUICleared;
 
     public static bool IsOpen => instance?.inventoryUI is not null;
-    public static int TargetSlot => instance?.targetSlot ?? -1;
+    public static int TargetSlot => instance is null ? -1 : FindLive(instance.profileId)?.Slot ?? -1;
 
     public override void Load()
     {
@@ -42,7 +42,7 @@ public sealed class CompanionUISystem : ModSystem
         instance = null;
         userInterface = null;
         inventoryUI = null;
-        targetSlot = -1;
+        profileId = -1;
         inventoryPanelPosition = null;
         pendingPanelRecovery = false;
         pendingRecoverySource = null;
@@ -63,14 +63,21 @@ public sealed class CompanionUISystem : ModSystem
         if (companion is null || !companion.TryGetContext(out _, out CompanionProfile profile))
             return;
 
-        // Channelled "holdout" weapons (e.g. Calamity's GrandDad) keep swinging until the
-        // channel is explicitly released; opening the backpack is the user's cue that gear
-        // might change, so release it now instead of leaving the companion locked onto
-        // whatever it was holding the moment the panel opened.
-        companion.ForceReleaseChanneledWeapon();
+        OpenProfile(profile.Id);
+    }
 
+    internal static CompanionInstance FindLive(int profileId) =>
+        profileId < 0 ? null : CompanionEntitySystem.FindByProfile(Main.myPlayer, profileId);
+
+    internal static void OpenProfile(int profileId)
+    {
+        if (instance?.userInterface is null || Main.gameMenu || !CompanionRuntimePolicy.CanRunCompanionUI ||
+            Main.LocalPlayer.GetModPlayer<CompanionPlayer>().GetProfile(profileId) is not CompanionProfile profile)
+            return;
+
+        FindLive(profileId)?.ForceReleaseChanneledWeapon();
         instance.pendingPanelRecovery = false;
-        instance.ShowPanel(profile, companionSlot, appearancePage: false, recoveryAttempt: false);
+        instance.ShowPanel(profile, appearancePage: false, recoveryAttempt: false);
     }
 
     public static void Close()
@@ -81,7 +88,7 @@ public sealed class CompanionUISystem : ModSystem
         instance.userInterface.SetState(null);
         instance.inventoryPanelPosition = (instance.inventoryUI as ICompanionPanelState)?.PanelPosition ?? instance.inventoryPanelPosition;
         instance.inventoryUI = null;
-        instance.targetSlot = -1;
+        instance.profileId = -1;
         instance.pendingPanelRecovery = false;
         instance.pendingRecoverySource = null;
         instance.pendingRecoveryException = null;
@@ -90,8 +97,6 @@ public sealed class CompanionUISystem : ModSystem
     private static void CloseAllTransientUI()
     {
         Close();
-        CompanionModeWheel.Close();
-        CompanionBuilderModeWheel.Close();
         PhantomCommandWheel.Close();
         CompanionManagerPanel.CloseInstant();
         HunterConfigPanel.CloseInstant();
@@ -99,38 +104,41 @@ public sealed class CompanionUISystem : ModSystem
     }
 
     /// <summary>Replaces the equipment/backpack page with the companion's dresser page.</summary>
-    internal static void OpenAppearance(int companionSlot, Vector2? panelPosition)
+    internal static void OpenAppearance(int profileId, Vector2? panelPosition)
     {
         if (instance?.userInterface is null || Main.gameMenu || !CompanionRuntimePolicy.CanRunCompanionUI)
             return;
 
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(companionSlot);
-        if (companion is null || !companion.TryGetContext(out _, out CompanionProfile profile))
+        CompanionProfile profile = Main.LocalPlayer.GetModPlayer<CompanionPlayer>().GetProfile(profileId);
+        if (profile is null)
             return;
 
         instance.inventoryPanelPosition = panelPosition ?? (instance.inventoryUI as ICompanionPanelState)?.PanelPosition;
         instance.pendingPanelRecovery = false;
-        instance.ShowPanel(profile, companionSlot, appearancePage: true, recoveryAttempt: false);
+        instance.ShowPanel(profile, appearancePage: true, recoveryAttempt: false);
     }
 
     public override void UpdateUI(GameTime gameTime)
     {
+        PhantomCommandWheel.UpdateInput();
         if (!CompanionRuntimePolicy.CanRunCompanionUI)
         {
             // Clear anything carried over from a single-player world before returning early.
             // CloseInstant variants avoid sounds and input side effects during a world switch.
             if (!inactiveRuntimeUICleared)
             {
-                CloseAllTransientUI();
+                Close();
+                CompanionManagerPanel.CloseInstant();
+                HunterConfigPanel.CloseInstant();
+                PlayerScaleMatrixPanel.CloseInstant();
                 inactiveRuntimeUICleared = true;
             }
             return;
         }
         inactiveRuntimeUICleared = false;
 
-        CompanionModeWheel.UpdateInput();
-        CompanionBuilderModeWheel.UpdateInput();
-        PhantomCommandWheel.UpdateInput();
+        if (PhantomCommandWheel.Active || CompanionManagerPanel.IsOpen)
+            return;
 
         if (pendingPanelRecovery)
         {
@@ -141,7 +149,7 @@ public sealed class CompanionUISystem : ModSystem
         if (inventoryUI is null || userInterface is null)
             return;
 
-        if (CompanionEntitySystem.GetBySlot(targetSlot) is null)
+        if (Main.LocalPlayer.GetModPlayer<CompanionPlayer>().GetProfile(profileId) is null)
         {
             Close();
             return;
@@ -168,7 +176,7 @@ public sealed class CompanionUISystem : ModSystem
     /// "nothing I changed had any effect" can be told apart from "the change did not help" —
     /// three rounds of fixes were evaluated without that distinction being available.
     /// </summary>
-    public const string BuildStamp = "2026-10-26 #54 community-fixes";
+    public const string BuildStamp = "2.2.0 phantom roster";
 
     /// <summary>Draws a live decision readout over each companion only when the player has
     /// explicitly enabled the client-side diagnostic configuration.</summary>
@@ -457,11 +465,23 @@ public sealed class CompanionUISystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
-        if (!CompanionRuntimePolicy.CanRunCompanionUI)
+        if (!CompanionRuntimePolicy.CanRunLocalUI)
             return;
 
         int mouseTextIndex = layers.FindIndex(layer => layer.Name.Equals("Vanilla: Mouse Text", StringComparison.Ordinal));
         if (mouseTextIndex < 0)
+            return;
+
+        layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
+            "MoreAIPlayer: Phantom Command Wheel",
+            () =>
+            {
+                PhantomCommandWheel.Draw();
+                return true;
+            },
+            InterfaceScaleType.UI));
+
+        if (!CompanionRuntimePolicy.CanRunCompanionUI)
             return;
 
         layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
@@ -478,33 +498,6 @@ public sealed class CompanionUISystem : ModSystem
                 });
             },
             InterfaceScaleType.Game));
-
-        layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
-            "MoreAIPlayer: Phantom Command Wheel",
-            () =>
-            {
-                PhantomCommandWheel.Draw();
-                return true;
-            },
-            InterfaceScaleType.UI));
-
-        layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
-            "MoreAIPlayer: Companion Mode Wheel",
-            () =>
-            {
-                CompanionModeWheel.Draw();
-                return true;
-            },
-            InterfaceScaleType.UI));
-
-        layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
-            "MoreAIPlayer: Companion Builder Wheel",
-            () =>
-            {
-                CompanionBuilderModeWheel.Draw();
-                return true;
-            },
-            InterfaceScaleType.UI));
 
         layers.Insert(mouseTextIndex, new LegacyGameInterfaceLayer(
             "MoreAIPlayer: Companion Manager",
@@ -577,18 +570,18 @@ public sealed class CompanionUISystem : ModSystem
             InterfaceScaleType.UI));
     }
 
-    private bool ShowPanel(CompanionProfile profile, int companionSlot, bool appearancePage, bool recoveryAttempt)
+    private bool ShowPanel(CompanionProfile profile, bool appearancePage, bool recoveryAttempt)
     {
         try
         {
             inventoryPanelPosition = (inventoryUI as ICompanionPanelState)?.PanelPosition ?? inventoryPanelPosition;
             inventoryUI?.Deactivate();
             inventoryUI = appearancePage
-                ? new CompanionAppearanceUI(profile, companionSlot, inventoryPanelPosition)
-                : new CompanionInventoryUI(profile, companionSlot, inventoryPanelPosition);
+                ? new CompanionAppearanceUI(profile, inventoryPanelPosition)
+                : new CompanionInventoryUI(profile, inventoryPanelPosition);
             inventoryUI.Activate();
             userInterface.SetState(inventoryUI);
-            targetSlot = companionSlot;
+            profileId = profile.Id;
             Main.playerInventory = true;
             return true;
         }
@@ -601,7 +594,7 @@ public sealed class CompanionUISystem : ModSystem
             }
             else
             {
-                targetSlot = companionSlot;
+                profileId = profile.Id;
                 recoverAppearancePage = appearancePage;
                 QueuePanelRecovery($"profile {profile.Id}, UI open", exception);
             }
@@ -622,18 +615,19 @@ public sealed class CompanionUISystem : ModSystem
     private void RecoverPanel()
     {
         pendingPanelRecovery = false;
-        int slot = targetSlot;
+        int id = profileId;
         bool appearancePage = recoverAppearancePage;
-        string source = pendingRecoverySource ?? $"slot {slot}, UI";
+        string source = pendingRecoverySource ?? $"profile {id}, UI";
         Exception originalException = pendingRecoveryException;
         pendingRecoverySource = null;
         pendingRecoveryException = null;
         SafeClearPanel(keepTarget: true);
 
-        CompanionInstance companion = CompanionEntitySystem.GetBySlot(slot);
-        if (companion is null || !companion.TryGetContext(out Player owner, out CompanionProfile profile))
+        Player owner = Main.LocalPlayer;
+        CompanionProfile profile = owner.GetModPlayer<CompanionPlayer>().GetProfile(id);
+        if (profile is null)
         {
-            targetSlot = -1;
+            profileId = -1;
             if (originalException is not null)
                 CompanionFaultGuard.ReportRecovered(source, originalException, false);
             return;
@@ -642,8 +636,8 @@ public sealed class CompanionUISystem : ModSystem
         try
         {
             profile.RepairRuntimeState();
-            companion.BindProfile(owner, profile);
-            bool rebuilt = ShowPanel(profile, slot, appearancePage, recoveryAttempt: true);
+            FindLive(id)?.BindProfile(owner, profile);
+            bool rebuilt = ShowPanel(profile, appearancePage, recoveryAttempt: true);
             if (originalException is not null)
                 CompanionFaultGuard.ReportRecovered(source, originalException, rebuilt);
         }
@@ -660,7 +654,7 @@ public sealed class CompanionUISystem : ModSystem
         try { inventoryUI?.Deactivate(); } catch { }
         inventoryUI = null;
         if (!keepTarget)
-            targetSlot = -1;
+            profileId = -1;
     }
 
     private static string T(string key, params object[] args) =>

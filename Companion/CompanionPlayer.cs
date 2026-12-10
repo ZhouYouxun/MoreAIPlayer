@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using MoreAIPlayer.Companion.Automation;
 using MoreAIPlayer.Companion.Building;
+using MoreAIPlayer.Companion.Content;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.ID;
@@ -39,7 +40,6 @@ public sealed class CompanionPlayer : ModPlayer
 
     public List<CompanionProfile> Profiles { get; private set; } = [];
     public string PhantomOwnerIdentity { get; private set; } = string.Empty;
-    private int nextPhantomStaffNumber = 1;
 
     /// <summary>Per-world automation-companion bindings, keyed by the world's unique id. See
     /// <see cref="AutoWorldBinding"/>. Persists with the character, not the world.</summary>
@@ -51,6 +51,8 @@ public sealed class CompanionPlayer : ModPlayer
     /// <summary>Whether the selected tactic is currently switched on. One left click toggles it;
     /// switching tactic keeps this flag, so turning the book on once lets you cycle tactics live.</summary>
     public bool BuildTacticActive;
+    internal HashSet<int> Builders;
+    internal bool CanBuildWith(int profileId) => Builders is null || Builders.Contains(profileId);
     public bool BaseProtectionMiningTipShown;
     public int RequestedTarget = -1;
     public int CombatRequestTime;
@@ -108,13 +110,20 @@ public sealed class CompanionPlayer : ModPlayer
     {
         Profiles = [];
         PhantomOwnerIdentity = System.Guid.NewGuid().ToString("N");
-        nextPhantomStaffNumber = 1;
         autoBindings.Clear();
         BuildMode = CompanionBuildMode.SmartBuild;
         BuildTacticActive = false;
+        Builders = null;
         BaseProtectionMiningTipShown = false;
         buildSnapshotValid = false;
     }
+
+    internal bool IsOrdinaryProfile(CompanionProfile profile) =>
+        profile is not null && !profile.IsAutomationProfile &&
+        !CompanionDevelopmentTestSystem.IsTestProfile(Player.whoAmI, profile.Id);
+
+    internal CompanionProfile CreateOrdinaryProfile() =>
+        CreateProfile(mirrorOwner: !Profiles.Exists(IsOrdinaryProfile));
 
     public CompanionProfile CreateProfile(bool mirrorOwner)
     {
@@ -148,66 +157,28 @@ public sealed class CompanionPlayer : ModPlayer
         return null;
     }
 
-    public int AllocatePhantomStaffNumber(int minimum = 1)
+    // A live character profile takes precedence over the last snapshot stored in an old staff.
+    // Imported identities remain in the save so copies found later cannot duplicate the profile.
+    internal bool RestorePhantomStaffSnapshot(TagCompound snapshot, string identity)
     {
-        nextPhantomStaffNumber = System.Math.Max(nextPhantomStaffNumber, System.Math.Max(1, minimum));
-        return nextPhantomStaffNumber++;
-    }
+        if (GetProfileByPhantomStaff(identity) is CompanionProfile existing)
+            return IsOrdinaryProfile(existing);
 
-    public void ObservePhantomStaffNumber(int number)
-    {
-        if (number > 0)
-            nextPhantomStaffNumber = System.Math.Max(nextPhantomStaffNumber, number + 1);
-    }
-
-    /// <summary>
-    /// Imports the profile carried by a transferred staff. Returning a staff to a previous owner
-    /// replaces that staff's older local copy, so the companion comes back with every change made
-    /// while another player owned it instead of creating a stale duplicate.
-    /// </summary>
-    public CompanionProfile ImportPhantomStaffProfile(TagCompound snapshot, string identity)
-    {
-        CompanionProfile previous = GetProfileByPhantomStaff(identity);
-        int id;
-        if (previous is not null)
-        {
-            id = previous.Id;
-            CompanionInstance active = CompanionEntitySystem.FindByProfile(Player.whoAmI, id);
-            if (active is not null)
-                CompanionEntitySystem.Dismiss(active.Slot);
-        }
-        else
-        {
-            id = 0;
-            foreach (CompanionProfile profile in Profiles)
-                id = System.Math.Max(id, profile.Id + 1);
-        }
+        int id = 0;
+        foreach (CompanionProfile profile in Profiles)
+            id = System.Math.Max(id, profile.Id + 1);
 
         TagCompound copy = new();
         foreach ((string key, object value) in snapshot)
             copy[key] = value;
         copy[nameof(CompanionProfile.Id)] = id;
         copy[nameof(CompanionProfile.PhantomStaffIdentity)] = identity;
-
-        CompanionProfile imported;
-        try
-        {
-            imported = CompanionProfile.Load(copy);
-        }
-        catch (System.Exception exception)
-        {
-            imported = CompanionProfile.RecoverInventory(id, Player, copy);
-            imported.BindToPhantomStaff(identity);
-            CompanionFaultGuard.ReportRecovered($"transferred Phantom Staff profile {id}", exception, true);
-        }
+        CompanionProfile imported = CompanionProfile.Load(copy);
+        if (!IsOrdinaryProfile(imported))
+            return false;
         imported.RepairRuntimeState();
-
-        int previousIndex = previous is null ? -1 : Profiles.IndexOf(previous);
-        if (previousIndex >= 0)
-            Profiles[previousIndex] = imported;
-        else
-            Profiles.Add(imported);
-        return imported;
+        Profiles.Add(imported);
+        return true;
     }
 
     // ---- Automation companion, one per (character, world), keyed by world unique id (§4.1) ----
@@ -274,7 +245,8 @@ public sealed class CompanionPlayer : ModPlayer
         tag[nameof(BuildTacticActive)] = BuildTacticActive;
         tag[nameof(BaseProtectionMiningTipShown)] = BaseProtectionMiningTipShown;
         tag[nameof(PhantomOwnerIdentity)] = PhantomOwnerIdentity;
-        tag[nameof(nextPhantomStaffNumber)] = nextPhantomStaffNumber;
+        if (Builders is not null)
+            tag[nameof(Builders)] = new List<int>(Builders);
 
         List<TagCompound> savedBindings = new(autoBindings.Count);
         foreach ((string world, AutoWorldBinding binding) in autoBindings)
@@ -293,9 +265,7 @@ public sealed class CompanionPlayer : ModPlayer
             !string.IsNullOrWhiteSpace(tag.GetString(nameof(PhantomOwnerIdentity)))
                 ? tag.GetString(nameof(PhantomOwnerIdentity))
                 : System.Guid.NewGuid().ToString("N");
-        nextPhantomStaffNumber = tag.ContainsKey(nameof(nextPhantomStaffNumber))
-            ? System.Math.Max(1, tag.GetInt(nameof(nextPhantomStaffNumber)))
-            : 1;
+        Builders = tag.ContainsKey(nameof(Builders)) ? new HashSet<int>(tag.GetList<int>(nameof(Builders))) : null;
         int savedMode = tag.ContainsKey(nameof(BuildMode)) ? tag.GetInt(nameof(BuildMode)) : 0;
         BuildMode = System.Enum.IsDefined(typeof(CompanionBuildMode), savedMode)
             ? (CompanionBuildMode)savedMode

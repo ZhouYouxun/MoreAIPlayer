@@ -127,6 +127,20 @@ public sealed class CompanionBrain
 
     // Mode/command movement state.
     private CompanionMode lastMode = CompanionMode.Attack;
+    private Vector2? reachedGarrisonWaypoint;
+    private Vector2 precedingGarrisonMark;
+    internal Vector2? ReachedWaypoint => softHoldActive ? softAnchor : reachedGarrisonWaypoint;
+
+    internal void CancelWaypoint(CompanionInstance instance)
+    {
+        instance.Waypoint = null;
+        instance.WaypointTimeLeft = 0;
+        softHoldActive = false;
+        if (reachedGarrisonWaypoint.HasValue)
+            garrisonMark = precedingGarrisonMark;
+        reachedGarrisonWaypoint = null;
+    }
+
     private Vector2 garrisonMark;          // spot marked on entering Garrison mode
     private bool softHoldActive;           // holding a reached waypoint while NOT in Garrison
     private Vector2 softAnchor;
@@ -1894,6 +1908,7 @@ public sealed class CompanionBrain
             if (profile.Mode == CompanionMode.Garrison)
                 garrisonMark = me.Center; // mark the fort the instant the order is given
             softHoldActive = false;       // switching modes cancels a soft post
+            reachedGarrisonWaypoint = null;
             lastMode = profile.Mode;
         }
 
@@ -1907,7 +1922,11 @@ public sealed class CompanionBrain
             {
                 // Reached: the marker becomes the spot to hold.
                 if (profile.Mode == CompanionMode.Garrison)
-                    garrisonMark = waypoint;
+                {
+                    if (!reachedGarrisonWaypoint.HasValue)
+                        precedingGarrisonMark = garrisonMark;
+                    reachedGarrisonWaypoint = garrisonMark = waypoint;
+                }
                 else
                 {
                     softHoldActive = true;

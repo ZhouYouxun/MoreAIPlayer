@@ -213,7 +213,7 @@ public static class CompanionLootSystem
     }
 
     /// <summary>Drops only the forty backpack slots; worn gear and every dedicated slot stay put.</summary>
-    public static int DumpBackpack(int companionSlot, Player requester)
+    public static int DumpBackpack(CompanionProfile profile, Player requester)
     {
         // World-item creation is the one manual backpack action most likely to encounter a
         // foreign GlobalItem hook. Keep it opt-in until the player has confirmed the save is
@@ -224,12 +224,13 @@ public static class CompanionLootSystem
             return 0;
         }
 
-        if (!TryGetOwnedContext(companionSlot, requester, out CompanionInstance instance, out CompanionProfile profile))
+        if (!OwnsProfile(requester, profile))
             return 0;
 
+        CompanionInstance instance = CompanionEntitySystem.FindByProfile(requester.whoAmI, profile.Id);
         int dropped = 0;
         CompanionFaultGuard.RunCritical(CompanionFaultGuard.BackpackDropLane,
-            () => dropped = DumpBackpackCore(instance, profile));
+            () => dropped = DumpBackpackCore(instance, requester, profile));
         return dropped;
     }
 
@@ -239,7 +240,7 @@ public static class CompanionLootSystem
     /// remain visible in the world and every untouched backpack slot remains untouched; the
     /// fault guard blocks the rest of the batch instead of attempting a risky second mutation.
     /// </summary>
-    private static int DumpBackpackCore(CompanionInstance instance, CompanionProfile profile)
+    private static int DumpBackpackCore(CompanionInstance instance, Player requester, CompanionProfile profile)
     {
         int dropped = 0;
         foreach (Item stored in profile.Backpack)
@@ -254,7 +255,7 @@ public static class CompanionLootSystem
 
             int worldItemIndex = Item.NewItem(
                 new EntitySource_Misc(BackpackDumpContext),
-                instance.Entity.Hitbox,
+                instance?.Entity.Hitbox ?? requester.Hitbox,
                 stored.Clone(),
                 noBroadcast: false,
                 noGrabDelay: false);
@@ -265,7 +266,8 @@ public static class CompanionLootSystem
             dropped++;
         }
 
-        instance.LootBragCooldown = FirstBragDelay;
+        if (instance is not null)
+            instance.LootBragCooldown = FirstBragDelay;
         return dropped;
     }
 
@@ -273,16 +275,22 @@ public static class CompanionLootSystem
     /// Moves backpack slots in order. Once an item cannot fit completely, its remainder stays
     /// in the same slot and later entries are intentionally left untouched.
     /// </summary>
-    public static int TransferBackpack(int companionSlot, Player requester)
+    public static int TransferBackpack(CompanionProfile profile, Player requester)
     {
-        if (!TryGetOwnedContext(companionSlot, requester, out CompanionInstance instance, out CompanionProfile profile))
+        if (!OwnsProfile(requester, profile))
             return 0;
 
+        CompanionInstance instance = CompanionEntitySystem.FindByProfile(requester.whoAmI, profile.Id);
         int transferred = 0;
         CompanionFaultGuard.RunCritical(CompanionFaultGuard.BackpackTransferLane,
             () => transferred = TransferBackpackCore(instance, requester, profile));
         return transferred;
     }
+
+    private static bool OwnsProfile(Player requester, CompanionProfile profile) =>
+        CompanionRuntimePolicy.CanRunSyntheticPlayers && requester is { active: true } &&
+        requester.whoAmI == Main.myPlayer && profile is not null &&
+        ReferenceEquals(requester.GetModPlayer<CompanionPlayer>().GetProfile(profile.Id), profile);
 
     private static int TransferBackpackCore(CompanionInstance instance, Player requester, CompanionProfile profile)
     {
@@ -307,7 +315,7 @@ public static class CompanionLootSystem
             transferred++;
         }
 
-        if (!BackpackHasItems(profile))
+        if (instance is not null && !BackpackHasItems(profile))
             instance.LootBragCooldown = FirstBragDelay;
         return transferred;
     }
@@ -458,33 +466,6 @@ public static class CompanionLootSystem
 
         instance.LootTargetItemIndex = -1;
         instance.LootReservationTimeLeft = 0;
-    }
-
-    private static bool TryGetOwnedContext(
-        int companionSlot,
-        Player requester,
-        out CompanionInstance instance,
-        out CompanionProfile profile)
-    {
-        instance = null;
-        profile = null;
-        if (Main.netMode != NetmodeID.SinglePlayer || requester is null || !requester.active ||
-            requester.whoAmI != Main.myPlayer)
-        {
-            return false;
-        }
-
-        CompanionInstance candidate = CompanionEntitySystem.GetBySlot(companionSlot);
-        if (candidate is null || candidate.OwnerWhoAmI != requester.whoAmI ||
-            !candidate.TryGetContext(out Player owner, out CompanionProfile candidateProfile) ||
-            !ReferenceEquals(owner, requester))
-        {
-            return false;
-        }
-
-        instance = candidate;
-        profile = candidateProfile;
-        return true;
     }
 
     private static bool BackpackContainsType(CompanionProfile profile, int itemType)

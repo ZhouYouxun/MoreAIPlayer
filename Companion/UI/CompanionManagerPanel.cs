@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
+using MoreAIPlayer.Companion.Commands;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.Audio;
@@ -9,24 +10,8 @@ using Terraria.Localization;
 
 namespace MoreAIPlayer.Companion.UI;
 
-/// <summary>
-/// Screen-space companion manager opened by right-clicking the debug book. Visual and
-/// interaction language follows the matrix-style debug panels the user likes: dark panel,
-/// bordered grid slots, hover highlight with menu ticks, opacity fade, click-off to close.
-/// Each card shows the companion's full animated body (drawn the same way vanilla
-/// UICharacter renders player previews) and its name. Right-click a card to dismiss that
-/// companion, left-click to open its backpack; a button dismisses everyone at once.
-/// </summary>
 public static class CompanionManagerPanel
 {
-    private const int CardWidth = 96;
-    private const int CardHeight = 138;
-    private const int CardNameStrip = 26;
-    private const int CardGap = 8;
-    private const int PanelPad = 14;
-    private const int HeaderHeight = 40;
-    private const int FooterHeight = 44;
-    private const int MaxColumns = 5;
     private const int BorderThick = 2;
 
     // Rendering still runs every frame. Rebuilding a dressed Player (including mod reset,
@@ -47,9 +32,8 @@ public static class CompanionManagerPanel
     private static bool open;
     private static bool fadeOut;
     private static float opacity;
-    private static Vector2 panelTopLeft;
-    private static bool positionInitialized;
-    private static int lastHoveredSlot = -1;
+    private static readonly HashSet<int> selected = [];
+    private static int page;
     private static int lastQuickHoveredSlot = -1;
     private static bool quickPreviewRenderingDisabled;
     private static bool quickPointerDown;
@@ -60,7 +44,21 @@ public static class CompanionManagerPanel
     private static Vector2 quickDragAnchor;
     private static Vector2 quickDragViewport;
 
-    public static bool IsOpen => open;
+    public static bool IsOpen => open && !fadeOut;
+
+    internal static int[] SelectedIds(Player owner, bool activeOnly = true)
+    {
+        if (selected.Count == 0 && activeOnly)
+            return CompanionSquad.ActiveIds(owner);
+        return CompanionSquad.Profiles(owner).FindAll(profile => selected.Contains(profile.Id) &&
+            (!activeOnly || CompanionSquad.Find(owner, profile.Id) is not null)).ConvertAll(profile => profile.Id).ToArray();
+    }
+
+    internal static void SelectActive(Player owner)
+    {
+        selected.Clear();
+        selected.UnionWith(CompanionSquad.ActiveIds(owner));
+    }
 
     internal static void InvalidatePreview(int slot)
     {
@@ -68,19 +66,19 @@ public static class CompanionManagerPanel
         quickPreviewRenderingDisabled = false;
     }
 
-    public static void Toggle()
+    public static void Open()
     {
-        if (open && !fadeOut)
+        if (!CompanionRuntimePolicy.CanRunCompanionUI)
         {
-            StartClose();
+            CompanionSquad.Report("SingleplayerOnly");
             return;
         }
-
+        PhantomCommandWheel.Close();
+        HunterConfigPanel.CloseInstant();
+        PlayerScaleMatrixPanel.CloseInstant();
+        CompanionUISystem.Close();
         if (!open)
-        {
             opacity = 0f;
-            positionInitialized = false;
-        }
         open = true;
         fadeOut = false;
         SoundEngine.PlaySound(SoundID.MenuOpen with { Volume = 0.6f });
@@ -99,9 +97,8 @@ public static class CompanionManagerPanel
         open = false;
         fadeOut = false;
         opacity = 0f;
-        panelTopLeft = Vector2.Zero;
-        positionInitialized = false;
-        lastHoveredSlot = -1;
+        selected.Clear();
+        page = 0;
         lastQuickHoveredSlot = -1;
         EndQuickDrag();
         PreviewsBySlot.Clear();
@@ -141,8 +138,9 @@ public static class CompanionManagerPanel
         }
         List<CompanionInstance> ordinaryEntries = QuickOrdinaryEntries;
         ordinaryEntries.Clear();
+        bool hideOrdinaryQuickBar = MoreAIPlayerClientConfig.Current?.HideCompanionQuickBar == true;
         foreach (CompanionInstance entry in entries)
-            if (!entry.IsAutoIdentity)
+            if (!hideOrdinaryQuickBar && !entry.IsAutoIdentity)
                 ordinaryEntries.Add(entry);
         PruneStalePreviews(ordinaryEntries);
 
@@ -154,12 +152,18 @@ public static class CompanionManagerPanel
         Vector2 viewport = new(Main.screenWidth, Main.screenHeight);
         Vector2 mouse = Main.MouseScreen;
         Rectangle mouseRect = new((int)mouse.X, (int)mouse.Y, 2, 2);
-        bool leftClick = Main.mouseLeft && Main.mouseLeftRelease;
+        bool canUseQuickBar = !IsOpen && !PhantomCommandWheel.Active;
+        bool leftClick = canUseQuickBar && Main.mouseLeft && Main.mouseLeftRelease;
         int hoveredSlot = -1;
         var previewDraws = QuickPreviewDraws;
         previewDraws.Clear();
 
         CompanionInstance automation = entries.Find(entry => entry.IsAutoIdentity);
+        if (automation is null && ordinaryEntries.Count == 0)
+        {
+            EndQuickDrag();
+            return;
+        }
         int maxColumns = System.Math.Max(1, ((int)viewport.X - sideMargin * 2 + gap) / (cellSize + gap));
         int columns = System.Math.Min(ordinaryEntries.Count, maxColumns);
         int rows = columns == 0 ? 0 : (ordinaryEntries.Count + columns - 1) / columns;
@@ -222,7 +226,7 @@ public static class CompanionManagerPanel
                 ClaimQuickAccessMouse();
                 if (quickPointerDown && !quickDragging && quickPressedSlot < 0)
                     quickPressedSlot = automation.Slot;
-                if (leftClick || releasedClickSlot == automation.Slot)
+                if (canUseQuickBar && (leftClick || releasedClickSlot == automation.Slot))
                     OpenQuickAccess(automation.Slot);
             }
             ordinaryTop = tab.Bottom + gap;
@@ -268,7 +272,7 @@ public static class CompanionManagerPanel
             ClaimQuickAccessMouse();
             if (quickPointerDown && !quickDragging && quickPressedSlot < 0)
                 quickPressedSlot = companion.Slot;
-            if (leftClick || releasedClickSlot == companion.Slot)
+            if (canUseQuickBar && (leftClick || releasedClickSlot == companion.Slot))
                 OpenQuickAccess(companion.Slot);
         }
 
@@ -354,150 +358,157 @@ public static class CompanionManagerPanel
     {
         if (!open)
             return;
-
-        if (Main.gameMenu || Main.dedServ)
+        if (Main.gameMenu || !CompanionRuntimePolicy.CanRunCompanionUI || Main.hideUI || Main.mapFullscreen)
         {
-            CloseInstant();
+            StartClose();
+            open = false;
             return;
         }
 
-        opacity = MathHelper.Clamp(opacity + (fadeOut ? -0.14f : 0.18f), 0f, 1f);
+        opacity = MathHelper.Clamp(opacity + (fadeOut ? -0.18f : 0.22f), 0f, 1f);
         if (fadeOut && opacity <= 0f)
         {
-            CloseInstant();
+            open = false;
             return;
         }
 
-        List<CompanionInstance> entries = CollectEntries();
-        PruneStalePreviews(entries);
-
-        int columns = System.Math.Clamp(entries.Count, 1, MaxColumns);
-        int rows = entries.Count == 0 ? 0 : (entries.Count + columns - 1) / columns;
-        // The translated instruction line is wider than Chinese in several cultures.
-        int contentWidth = System.Math.Max(columns * CardWidth + (columns - 1) * CardGap, 440);
-        int contentHeight = rows == 0 ? 46 : rows * CardHeight + (rows - 1) * CardGap;
-        int panelWidth = PanelPad * 2 + contentWidth;
-        int panelHeight = PanelPad * 2 + HeaderHeight + 8 + contentHeight + 10 + FooterHeight;
-
-        if (!positionInitialized)
+        Player owner = Main.LocalPlayer;
+        List<CompanionProfile> profiles = CompanionSquad.Profiles(owner);
+        profiles.Sort((first, second) => first.Id.CompareTo(second.Id));
+        int width = System.Math.Min(536, Main.screenWidth - 24);
+        if (width < 240)
+            return;
+        int rowCount = System.Math.Clamp((Main.screenHeight - 215) / 33, 1, 7);
+        int pageCount = System.Math.Max(1, (profiles.Count + rowCount - 1) / rowCount);
+        page = System.Math.Clamp(page, 0, pageCount - 1);
+        int height = 158 + rowCount * 33;
+        Rectangle panel = new((Main.screenWidth - width) / 2, (Main.screenHeight - height) / 2, width, height);
+        bool left = Main.mouseLeft && Main.mouseLeftRelease && opacity >= 0.9f && !fadeOut;
+        Point mouse = Main.MouseScreen.ToPoint();
+        if (panel.Contains(mouse))
         {
-            panelTopLeft = Main.MouseScreen - new Vector2(panelWidth, panelHeight) * 0.5f;
-            positionInitialized = true;
+            owner.mouseInterface = true;
+            owner.controlUseItem = owner.controlUseTile = false;
+            if (left)
+                Main.mouseLeftRelease = false;
         }
-        panelTopLeft = ClampToScreen(panelTopLeft, panelWidth, panelHeight);
-
-        Rectangle panelArea = new((int)panelTopLeft.X, (int)panelTopLeft.Y, panelWidth, panelHeight);
-        Rectangle mouseRect = new((int)Main.MouseScreen.X, (int)Main.MouseScreen.Y, 2, 2);
-        bool mouseOverPanel = panelArea.Intersects(mouseRect);
-        bool leftClick = Main.mouseLeft && Main.mouseLeftRelease;
-        bool rightClick = Main.mouseRight && Main.mouseRightRelease;
-        bool interactive = opacity >= 0.95f && !fadeOut;
-        float op = opacity;
-
-        DrawPanelBackground(panelArea, op);
-
-        Utils.DrawBorderString(Main.spriteBatch, T("ManagerTitle"),
-            new Vector2(panelArea.X + PanelPad + 2, panelArea.Y + PanelPad), new Color(210, 228, 255) * op, 0.95f);
-        Utils.DrawBorderString(Main.spriteBatch, T("ManagerInstructions"),
-            new Vector2(panelArea.X + PanelPad + 2, panelArea.Y + PanelPad + 22), new Color(140, 158, 182) * op, 0.68f);
-
-        int contentX = panelArea.X + PanelPad;
-        int contentY = panelArea.Y + PanelPad + HeaderHeight + 8;
-
-        int hoveredSlotThisFrame = -1;
-        var previewDraws = new List<(Rectangle Area, CompanionInstance Instance)>(entries.Count);
-
-        if (entries.Count == 0)
+        else if (left)
         {
-            Utils.DrawBorderString(Main.spriteBatch, T("ManagerEmpty"),
-                new Vector2(contentX + 8, contentY + 12), new Color(150, 164, 186) * op, 0.8f);
+            Main.mouseLeftRelease = false;
+            StartClose();
+            return;
         }
 
-        for (int i = 0; i < entries.Count; i++)
+        DrawPanelBackground(panel, opacity);
+        int x = panel.X + 12;
+        int y = panel.Y + 9;
+        int innerWidth = panel.Width - 24;
+        Label(T("ManagerTitle"), x, y, innerWidth - 48, 0.98f);
+        if (Button(new Rectangle(panel.Right - 45, y, 33, 24), "×", mouse, left))
         {
-            CompanionInstance instance = entries[i];
-            int col = i % columns;
-            int row = i / columns;
-            Rectangle card = new(
-                contentX + col * (CardWidth + CardGap),
-                contentY + row * (CardHeight + CardGap),
-                CardWidth, CardHeight);
+            StartClose();
+            return;
+        }
 
-            bool hovered = card.Intersects(mouseRect);
-            if (hovered)
-                hoveredSlotThisFrame = instance.Slot;
+        Label(selected.Count > 0 ? R("Selected", selected.Count) : R("DefaultTargets"), x, y + 29, innerWidth, 0.78f);
+        y += 56;
+        if (profiles.Count == 0)
+            Label(R("Empty"), x + 3, y + 5, innerWidth - 6, 0.8f);
 
-            DrawCard(card, instance, hovered, op);
-            previewDraws.Add((card, instance));
-
-            if (hovered && interactive)
+        for (int row = 0; row < rowCount && page * rowCount + row < profiles.Count; row++)
+        {
+            CompanionProfile profile = profiles[page * rowCount + row];
+            CompanionInstance active = CompanionSquad.Find(owner, profile.Id);
+            Rectangle line = new(x, y + row * 33, innerWidth, 30);
+            bool chosen = selected.Contains(profile.Id);
+            DrawRect(line, (chosen ? new Color(39, 69, 75) : new Color(32, 42, 58)) * opacity);
+            string state = active is null ? R("Stored") : active.Entity.dead ? R("Reviving") : R("Deployed");
+            int action = System.Math.Min(72, innerWidth / 5);
+            if (Button(new Rectangle(line.X, line.Y, 27, 30), chosen ? "✓" : "○", mouse, left))
             {
-                if (rightClick)
-                {
-                    Main.mouseRightRelease = false;
-                    CompanionEntitySystem.Dismiss(instance.Slot);
-                    SoundEngine.PlaySound(SoundID.MenuClose with { Volume = 0.5f, Pitch = -0.1f });
-                }
-                else if (leftClick)
-                {
-                    Main.mouseLeftRelease = false;
-                    CompanionUISystem.Open(instance.Slot);
-                    StartClose();
-                }
+                if (!selected.Add(profile.Id))
+                    selected.Remove(profile.Id);
+            }
+            Label(profile.Name + "  ·  " + state, line.X + 32, line.Y + 6, innerWidth - action * 2 - 44, 0.8f);
+            if (Button(new Rectangle(line.Right - 2 * action - 4, line.Y, action, 30),
+                R(active is null ? "Summon" : "Dismiss"), mouse, left))
+            {
+                if (active is null)
+                    CompanionSquad.Summon(owner, profile.Id, owner.Center);
+                else
+                    CompanionEntitySystem.Dismiss(active.Slot);
+            }
+            if (Button(new Rectangle(line.Right - action, line.Y, action, 30), R("Gear"), mouse, left))
+            {
+                StartClose();
+                CompanionUISystem.OpenProfile(profile.Id);
+                return;
             }
         }
 
-        Rectangle dismissAllButton = new(
-            panelArea.Right - PanelPad - 132,
-            panelArea.Bottom - PanelPad - FooterHeight + 8,
-            132, 28);
-        bool dismissHovered = dismissAllButton.Intersects(mouseRect);
-        DrawButton(dismissAllButton, T("DismissAll"), dismissHovered, entries.Count > 0, op);
-        if (dismissHovered && interactive && leftClick && entries.Count > 0)
+        y += rowCount * 33 + 2;
+        Label(R("Page", page + 1, pageCount), x + 36, y + 3, 110, 0.72f);
+        if (Button(new Rectangle(x, y, 31, 24), "<", mouse, left, page > 0))
+            page--;
+        if (Button(new Rectangle(x + 145, y, 31, 24), ">", mouse, left, page + 1 < pageCount))
+            page++;
+        if (Button(new Rectangle(panel.Right - 153, y, 66, 24), R("All"), mouse, left))
+            SelectActive(owner);
+        if (Button(new Rectangle(panel.Right - 82, y, 70, 24), R("Clear"), mouse, left))
+            selected.Clear();
+
+        int column = (innerWidth - 10) / 3;
+        y += 29;
+        if (Button(new Rectangle(x, y, column, 28), R("Create"), mouse, left))
         {
-            Main.mouseLeftRelease = false;
-            CompanionEntitySystem.DismissOwnedBy(Main.myPlayer);
+            int id = owner.GetModPlayer<CompanionPlayer>().CreateOrdinaryProfile().Id;
+            selected.Clear();
+            selected.Add(id);
+            page = profiles.Count / rowCount;
+        }
+        if (Button(new Rectangle(x + column + 5, y, column, 28), R("SummonAt"), mouse, left))
+        {
+            int[] ids = SelectedIds(owner, activeOnly: false);
             StartClose();
+            PhantomCommandWheel.BeginSummonPlacement(owner, ids);
         }
-
-        Utils.DrawBorderString(Main.spriteBatch, T("OnlineCount", entries.Count),
-            new Vector2(panelArea.X + PanelPad + 2, dismissAllButton.Y + 4), new Color(150, 168, 192) * op, 0.78f);
-
-        if (op > 0.6f)
-            DrawPreviews(previewDraws, op);
-
-        if (hoveredSlotThisFrame >= 0 && hoveredSlotThisFrame != lastHoveredSlot && interactive)
-            SoundEngine.PlaySound(SoundID.MenuTick with { Volume = 0.38f, Pitch = 0.18f });
-        lastHoveredSlot = hoveredSlotThisFrame;
-
-        if (mouseOverPanel)
-        {
-            Main.blockMouse = true;
-            Main.LocalPlayer.mouseInterface = true;
-        }
-        else if (interactive && (leftClick || rightClick))
+        if (Button(new Rectangle(x + 2 * (column + 5), y, column, 28), T("DismissAll"), mouse, left))
+            CompanionSquad.Dismiss(owner, CompanionSquad.ActiveIds(owner));
+        y += 32;
+        if (Button(new Rectangle(x, y, column, 28), R("Modes"), mouse, left))
+            PhantomCommandWheel.Open(PhantomCommandWheel.Page.Modes);
+        if (Button(new Rectangle(x + column + 5, y, column, 28), R("Beacon"), mouse, left))
         {
             StartClose();
+            PhantomCommandWheel.BeginWaypointPlacement(owner);
         }
+        if (Button(new Rectangle(x + 2 * (column + 5), y, column, 28), R("Building"), mouse, left))
+            PhantomCommandWheel.Open(PhantomCommandWheel.Page.Building);
     }
+
+    private static bool Button(Rectangle area, string label, Point mouse, bool pressed, bool enabled = true)
+    {
+        bool hover = enabled && area.Contains(mouse);
+        Color fill = hover ? new Color(61, 92, 110) : new Color(32, 51, 69);
+        DrawRect(area, fill * opacity);
+        DrawBorder(area, new Color(87, 122, 140) * opacity, 1);
+        Label(label, area.X + 5, area.Y + 4, area.Width - 10, 0.76f, enabled);
+        return hover && pressed;
+    }
+
+    private static void Label(string text, int x, int y, int width, float scale, bool enabled = true)
+    {
+        if (width <= 0)
+            return;
+        scale = System.Math.Min(scale, width / System.Math.Max(1f, FontAssets.MouseText.Value.MeasureString(text).X));
+        Utils.DrawBorderString(Main.spriteBatch, text, new Vector2(x, y),
+            (enabled ? new Color(223, 238, 244) : new Color(117, 131, 146)) * opacity, scale);
+    }
+
+    internal static string R(string key, params object[] args) => CompanionSquad.Text("Roster." + key, args);
 
     private static string T(string key, params object[] args) =>
         Language.GetTextValue($"Mods.MoreAIPlayer.CompanionUI.{key}", args);
-
-    private static List<CompanionInstance> CollectEntries()
-    {
-        List<CompanionInstance> entries = [];
-        foreach (CompanionInstance instance in CompanionEntitySystem.All)
-        {
-            // The automation companion is managed only through the automation book, never the
-            // normal manager panel (no dismiss button, no backpack card here).
-            if (instance is not null && instance.OwnerWhoAmI == Main.myPlayer &&
-                instance.Entity is not null && instance.Entity.active && !instance.IsAutoIdentity)
-                entries.Add(instance);
-        }
-        entries.Sort((a, b) => a.ProfileId.CompareTo(b.ProfileId));
-        return entries;
-    }
 
     private static List<CompanionInstance> CollectQuickEntries()
     {
@@ -536,71 +547,6 @@ public static class CompanionManagerPanel
         }
         foreach (int slot in stale)
             PreviewsBySlot.Remove(slot);
-    }
-
-    private static void DrawCard(Rectangle card, CompanionInstance instance, bool hovered, float op)
-    {
-        Color back = hovered ? new Color(64, 74, 88) : new Color(32, 38, 48);
-        Color border = hovered ? new Color(150, 205, 255) : new Color(80, 92, 108);
-        DrawRect(card, back * (op * 0.92f));
-        DrawBorder(card, border * op, BorderThick);
-
-        Rectangle nameStrip = new(card.X, card.Bottom - CardNameStrip, card.Width, CardNameStrip);
-        DrawRect(nameStrip, new Color(20, 25, 34) * (op * 0.9f));
-
-        string name = instance.Entity.name;
-        Vector2 size = FontAssets.MouseText.Value.MeasureString(name);
-        float scale = System.Math.Min(0.8f, (card.Width - 10f) / System.Math.Max(1f, size.X));
-        Vector2 textPos = new(card.X + card.Width * 0.5f - size.X * scale * 0.5f, nameStrip.Y + (CardNameStrip - size.Y * scale) * 0.5f);
-        Utils.DrawBorderString(Main.spriteBatch, name, textPos, new Color(226, 234, 248) * op, scale);
-    }
-
-    private static void DrawButton(Rectangle button, string label, bool hovered, bool enabled, float op)
-    {
-        Color back = !enabled ? new Color(38, 40, 46) : hovered ? new Color(112, 54, 54) : new Color(70, 40, 44);
-        Color border = !enabled ? new Color(70, 74, 84) : hovered ? new Color(255, 150, 140) : new Color(150, 96, 100);
-        DrawRect(button, back * (op * 0.94f));
-        DrawBorder(button, border * op, BorderThick);
-
-        Vector2 size = FontAssets.MouseText.Value.MeasureString(label) * 0.8f;
-        Vector2 pos = new(button.X + (button.Width - size.X) * 0.5f, button.Y + (button.Height - size.Y) * 0.5f);
-        Color textColor = !enabled ? new Color(120, 124, 134) : new Color(255, 214, 210);
-        Utils.DrawBorderString(Main.spriteBatch, label, pos, textColor * op, 0.8f);
-    }
-
-    /// <summary>
-    /// Full-body previews are drawn the way vanilla UICharacter does it: an immediate-mode
-    /// UI batch and PlayerRenderer.DrawPlayer at "screen position + Main.screenPosition".
-    /// </summary>
-    private static void DrawPreviews(List<(Rectangle Area, CompanionInstance Instance)> previewDraws, float op)
-    {
-        if (previewDraws.Count == 0)
-            return;
-
-        SpriteBatch spriteBatch = Main.spriteBatch;
-        spriteBatch.End();
-        spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp,
-            DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.UIScaleMatrix);
-
-        foreach ((Rectangle card, CompanionInstance instance) in previewDraws)
-        {
-            if (!instance.TryGetContext(out Player owner, out CompanionProfile profile))
-                continue;
-
-            Player preview = GetOrPreparePreview(instance, owner, profile);
-            Rectangle previewArea = new(card.X, card.Y, card.Width, card.Height - CardNameStrip);
-            Vector2 drawTopLeft = new(
-                previewArea.X + previewArea.Width * 0.5f - preview.width * 0.5f,
-                previewArea.Y + previewArea.Height * 0.5f - preview.height * 0.5f + 4f);
-
-            using (new Main.CurrentPlayerOverride(preview))
-            {
-                Main.PlayerRenderer.DrawPlayer(Main.Camera, preview, drawTopLeft + Main.screenPosition, 0f, Vector2.Zero, 0f, 1f);
-            }
-        }
-
-        spriteBatch.End();
-        spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, null, null, null, null, Main.UIScaleMatrix);
     }
 
     private static void DrawQuickPreviews(List<(Rectangle Area, CompanionInstance Instance)> previewDraws)
@@ -733,13 +679,5 @@ public static class CompanionManagerPanel
         DrawRect(new Rectangle(rectangle.X, rectangle.Bottom - thickness, rectangle.Width, thickness), color);
         DrawRect(new Rectangle(rectangle.X, rectangle.Y, thickness, rectangle.Height), color);
         DrawRect(new Rectangle(rectangle.Right - thickness, rectangle.Y, thickness, rectangle.Height), color);
-    }
-
-    private static Vector2 ClampToScreen(Vector2 topLeft, int width, int height)
-    {
-        const float margin = 12f;
-        return new Vector2(
-            MathHelper.Clamp(topLeft.X, margin, System.Math.Max(margin, Main.screenWidth - width - margin)),
-            MathHelper.Clamp(topLeft.Y, margin, System.Math.Max(margin, Main.screenHeight - height - margin)));
     }
 }

@@ -59,6 +59,9 @@ public sealed class MoreAIPlayerClientConfig : ModConfig
     [DefaultValue(false)]
     public bool AllowDraggingCompanionTabs;
 
+    [DefaultValue(false)]
+    public bool HideCompanionQuickBar;
+
     [DefaultValue(true)]
     public bool CompanionsFightAfterOwnerDeath;
 

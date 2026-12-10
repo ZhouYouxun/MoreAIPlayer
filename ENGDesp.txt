@@ -46,32 +46,13 @@ Even though the pathfinding is not fully mature yet, it will continue improving 
 
 Look, what dependency could there be? This is a small standalone mod. You want something big? So do I.
 
-[h1]Book Guide[/h1]
+[h1]Phantom Staff and books[/h1]
 
-To make testing easier, every book recipe currently costs only one Dirt Block. 【No rush; this will be adjusted gradually later.】
-
-[h2]1. 【Debugger Book】[/h2]
-· Left-click: directly summon a companion at the cursor. Use it again to summon the next saved companion. All data is saved automatically.
-· Right-click: open the companion-management interface. It displays cards for every companion; left-click a card to open that companion’s backpack and equipment slots, then put in any equipment or weapons you want. Right-click a card to dismiss that companion. There is also a “Dismiss All” button below—very handy when you need to clear the field.
-· You can also right-click a companion directly in the world to open the same backpack and equipment interface.
-
-[h2]2. 【Command Book】[/h2]
-· Hold right-click: open the mode wheel and switch between six modes: “Attack / Defense / Guard / Fishing / Catching / Mining.” When a combat mode changes, text will appear above the companion’s head to show the current mode.
-· Left-click: place a tactical signal marker at the cursor. Companions that receive the signal will immediately head there; the marker lasts for up to 5 seconds, and companions will guard that position after arriving. Left-click near the marker again to cancel it. In short: point where you want them to fight—pure convenience.
-
-[h2]3. 【Hunter Book】[/h2]
-· Left-click: start or end the “Hunter Game.” Hunters first gather at a distance, then begin pursuing you.
-· Right-click: open the hunter-configuration interface, where you can choose 1 to 3 hunters and view the current game status.
-· Hunters only use the preset equipment for the current progression stage. The more hunters there are, the lower each hunter’s individual stats become. A gathering countdown and the distance to the nearest hunter are displayed near your character.
-· This mode is available only during specific stages of progression: after defeating any boss before the Wall of Flesh, or after Hardmode begins but before Plantera is defeated.
-
-[h2]4. 【Builder Book】[/h2]
-· Right-click: cycle through five construction plans: “Smart Follow-Build / Bridge / Safe House / Battle Platform / Rope Shaft.”
-· Left-click: execute the current plan; in Smart Follow-Build mode, this instead toggles continuous assistance. Hold Down and left-click to cancel all construction tasks.
-· Companions prioritize non-favorited materials in their own backpacks, then use materials from your inventory. Construction safely pauses if materials run out.
-· Companions will never mine or replace tiles. Combat, protection, signal markers, and dedicated modes always take priority over construction.
-
-More books will be added in the future, so stay tuned.
+· Left click the Phantom Staff to summon the next companion. First use creates a companion.
+· Right click to open the roster. Create companions, choose a summon location, recall one or all, and select multiple companions for orders. Click a portrait in the top bar to open gear.
+· Press V by default to open the global command wheel, even without a staff or live companion. Use it for modes, waypoints, and construction tactics.
+· The Hunter, Automation, Scale, and Development Books continue to control their independent features.
+· The old Debugger, Command, and Builder Books disappear on load. Their companions remain in the unified roster.
 
 [h1]Frequently Asked Questions: Filling the holes first[/h1]
 

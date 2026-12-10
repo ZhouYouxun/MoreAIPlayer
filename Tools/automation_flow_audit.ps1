@@ -90,6 +90,8 @@ $damagePolicy = Read-Raw 'Companion\Automation\AutoCompanionDamagePolicy.cs'
 $actuator = Read-Raw 'Companion\Automation\AutoActuator.cs'
 $globalItem = Read-Raw 'Companion\CompanionGlobalItem.cs'
 $managerPanel = Read-Raw 'Companion\UI\CompanionManagerPanel.cs'
+$squad = Read-Raw 'Companion\Commands\CompanionSquad.cs'
+$companionPlayer = Read-Raw 'Companion\CompanionPlayer.cs'
 $inventoryPanel = Read-Raw 'Companion\UI\CompanionInventoryUI.cs'
 $itemSlot = Read-Raw 'Companion\UI\CompanionItemSlot.cs'
 $uiSystem = Read-Raw 'Companion\UI\CompanionUISystem.cs'
@@ -412,7 +414,9 @@ Require ($managerPanel -match 'CollectQuickEntries\(\)' -and
     $managerPanel -match 'DrawAutomationQuickTab\(' -and
     $managerPanel -match 'automationWidth\s*=\s*174' -and
     $managerPanel -match 'CompanionUISystem\.Open\(slot\)' -and
-    $managerPanel -match '!instance\.IsAutoIdentity\)\s*\r?\n\s*entries\.Add\(instance\)') `
+    $managerPanel -match 'CompanionSquad\.Profiles\(owner\)' -and
+    $squad -match 'Profiles\.FindAll\(data\.IsOrdinaryProfile\)' -and
+    $companionPlayer -match '!profile\.IsAutomationProfile') `
     'The automation identity no longer has a thin live-backpack tab separate from the ordinary manager.'
 Require ($itemSlot -match 'Action\s+onChanged' -and
     $itemSlot -match 'beforeStack\s*!=\s*after\.stack' -and
@@ -426,8 +430,8 @@ Require ($itemSlot -match 'Action\s+onChanged' -and
     $brain -match 'NotifyExternalInventoryEdit\(\)[\s\S]{0,420}fieldcraft\.NotifyExternalInventoryEdit' -and
     $selfRescue -match 'NotifyExternalInventoryEdit\(Vector2 currentPosition\)[\s\S]{0,400}returningToCheckpoint\s*=\s*false') `
     'Live backpack insertion/removal no longer forces immediate automation replanning.'
-Require ($uiSystem -match 'BuildStamp\s*=\s*"2026-10-26\s+#54\s+community-fixes"') `
-    'The live diagnostic build stamp was not advanced with the community fixes.'
+Require ($uiSystem -match 'BuildStamp\s*=\s*"2\.2\.0\s+phantom roster"') `
+    'The live diagnostic build stamp does not identify the unified roster build.'
 Require ($starterArsenal -match 'DesiredArrowStock\s*=\s*100' -and
     $starterArsenal -match 'ItemID\.WoodenSword' -and
     $starterArsenal -match 'ItemID\.WoodenBow' -and

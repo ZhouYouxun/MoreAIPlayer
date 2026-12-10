@@ -2,11 +2,13 @@ using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using MoreAIPlayer.Companion.Commands;
-using MoreAIPlayer.Companion.Content;
+using MoreAIPlayer.Companion.Building;
 using Terraria;
 using Terraria.Audio;
 using Terraria.GameContent;
 using Terraria.ID;
+using Terraria.GameInput;
+using Terraria.ModLoader;
 using Terraria.Localization;
 
 namespace MoreAIPlayer.Companion.UI;
@@ -24,33 +26,75 @@ public static class PhantomCommandWheel
     private const int RecallHoldTicks = 75;
     private const int TopSectorCount = 8;
 
+    internal enum Page { Main, Modes, Building, Work, Orders }
+
     private static bool active;
-    private static bool workLayer;
+    private static Page page;
     private static int hovered = -1;
     private static int lastHovered = -1;
     private static bool previousLeft;
     private static bool previousRight;
     private static int recallTicks;
-    private static int targetSlot = -1;
-    private static int targetProfileId = -1;
     private static float openProgress;
+    private static int[] placementTargets;
+    private static bool placementSummon;
     private static readonly float[] HoverProgress = new float[TopSectorCount];
+    private static readonly string[] MainLabels = ["Roster", "SummonAt", "HoldDismiss", "Beacon", "Modes", "Building", "Work", "All"];
 
-    public static bool Active => active;
+    public static bool Active => active || placementTargets is not null;
 
     public static void Close()
     {
         active = false;
-        workLayer = false;
-        hovered = -1;
-        lastHovered = -1;
+        placementTargets = null;
+        hovered = lastHovered = -1;
         recallTicks = 0;
-        targetSlot = -1;
-        targetProfileId = -1;
-        openProgress = 0f;
+    }
+
+    internal static void Open(Page destination = Page.Main)
+    {
+        CompanionManagerPanel.StartClose();
+        HunterConfigPanel.CloseInstant();
+        PlayerScaleMatrixPanel.CloseInstant();
+        if (!active)
+        {
+            previousLeft = Main.mouseLeft;
+            previousRight = Main.mouseRight;
+            openProgress = 0.18f;
+        }
+        placementTargets = null;
+        active = true;
+        SetPage(destination);
+        SoundEngine.PlaySound(SoundID.MenuOpen with { Volume = 0.6f });
+    }
+
+    private static void SetPage(Page destination)
+    {
+        page = destination;
+        hovered = lastHovered = -1;
+        recallTicks = 0;
         Array.Clear(HoverProgress, 0, HoverProgress.Length);
+    }
+
+    internal static void BeginSummonPlacement(Player owner, int[] ids) => BeginPlacement(ids, summon: true);
+
+    internal static void BeginWaypointPlacement(Player owner)
+    {
+        int[] ids = CompanionManagerPanel.SelectedIds(owner);
+        if (ids.Length > 0)
+            BeginPlacement(ids, summon: false);
+        else
+            CompanionSquad.Report("Roster.SelectFirst");
+    }
+
+    private static void BeginPlacement(int[] ids, bool summon)
+    {
+        Close();
+        Main.playerInventory = false;
         previousLeft = Main.mouseLeft;
         previousRight = Main.mouseRight;
+        placementTargets = ids;
+        placementSummon = summon;
     }
 
     public static void UpdateInput() =>
@@ -63,7 +107,7 @@ public static class PhantomCommandWheel
         previousLeft = Main.mouseLeft;
         previousRight = Main.mouseRight;
 
-        if (Main.gameMenu || Main.dedServ || Main.netMode != NetmodeID.SinglePlayer)
+        if (Main.gameMenu || Main.dedServ)
         {
             Close();
             return;
@@ -72,166 +116,208 @@ public static class PhantomCommandWheel
         Player owner = Main.LocalPlayer;
         if (MoreAIPlayer.CompanionWheelKeybind?.JustPressed == true)
         {
-            if (active)
-            {
-                SoundEngine.PlaySound(SoundID.MenuClose with { Volume = 0.5f });
+            if (Active)
                 Close();
-            }
             else
             {
-                TryOpen(owner);
+                Main.mapFullscreen = false;
+                Main.hideUI = false;
+                Open();
             }
             return;
         }
 
-        if (!active)
+        if (!Active)
             return;
-
-        CompanionInstance target = ResolveTarget(owner);
-        if (target is null || owner.dead || Main.playerInventory || Main.mapFullscreen || Main.hideUI)
-        {
-            Close();
-            return;
-        }
 
         owner.mouseInterface = true;
         Main.blockMouse = true;
-        owner.controlUseItem = false;
-        owner.controlUseTile = false;
-        openProgress = MathHelper.Clamp(openProgress + 0.14f, 0f, 1f);
+        owner.controlUseItem = owner.controlUseTile = false;
+        PlayerInput.LockVanillaMouseScroll("MoreAIPlayer: Phantom Command Wheel");
 
-        int sectorCount = workLayer ? CompanionCommandRules.WorkOrder.Length : TopSectorCount;
-        hovered = HoveredSector(sectorCount);
+        if (freshRight)
+        {
+            Main.mouseRightRelease = false;
+            if (active && page != Page.Main)
+                SetPage(page == Page.Orders ? Page.Work : Page.Main);
+            else
+                Close();
+            return;
+        }
+
+        if (placementTargets is not null)
+        {
+            if (freshLeft)
+            {
+                Main.mouseLeftRelease = false;
+                CompletePlacement(owner);
+            }
+            return;
+        }
+
+        openProgress = MathHelper.Clamp(openProgress + 0.14f, 0f, 1f);
+        hovered = HoveredSector(SectorCount());
         for (int i = 0; i < HoverProgress.Length; i++)
         {
-            float targetHover = i == hovered && i < sectorCount ? 1f : 0f;
+            float targetHover = i == hovered ? 1f : 0f;
             HoverProgress[i] = MathHelper.Lerp(HoverProgress[i], targetHover, targetHover > 0f ? 0.34f : 0.22f);
         }
         if (hovered != lastHovered && hovered >= 0)
             SoundEngine.PlaySound(SoundID.MenuTick with { Volume = 0.32f, Pitch = 0.15f });
         lastHovered = hovered;
 
-        if (freshRight)
+        if (page == Page.Main && hovered == 2 && Main.mouseLeft && CanIssueOrders(owner))
         {
-            SoundEngine.PlaySound(SoundID.MenuClose with { Volume = 0.45f });
-            Close();
-            return;
-        }
-
-        if (!workLayer && hovered == 0 && Main.mouseLeft)
-        {
-            recallTicks++;
-            if (recallTicks >= RecallHoldTicks)
+            if (++recallTicks >= RecallHoldTicks)
             {
-                CompanionEntitySystem.Dismiss(target.Slot);
+                CompanionSquad.Dismiss(owner, CompanionManagerPanel.SelectedIds(owner));
                 SoundEngine.PlaySound(SoundID.Item6 with { Volume = 0.7f });
                 Close();
             }
             return;
         }
-
-        if (recallTicks > 0)
-            recallTicks = 0;
-
-        if (!freshLeft)
-            return;
-
-        if (hovered < 0)
-        {
-            Close();
-            return;
-        }
-
-        if (workLayer)
-        {
-            SelectWorkMode(owner, target, hovered);
-            workLayer = false;
-            hovered = -1;
-            lastHovered = -1;
-            SoundEngine.PlaySound(SoundID.Item37 with { Volume = 0.55f });
-            return;
-        }
-
-        HandleTopSector(owner, target, hovered);
-    }
-
-    private static void TryOpen(Player owner)
-    {
-        if (Main.playerInventory || Main.mapFullscreen)
-            return;
-        if (!PhantomStaff.TryFindFirstActive(owner, out _, out CompanionInstance target))
-        {
-            Main.NewText(T("WheelNoActiveStaff"), 255, 170, 120);
-            SoundEngine.PlaySound(SoundID.MenuClose with { Volume = 0.35f });
-            return;
-        }
-
-        active = true;
-        workLayer = false;
-        targetSlot = target.Slot;
-        targetProfileId = target.ProfileId;
-        hovered = -1;
-        lastHovered = -1;
         recallTicks = 0;
-        openProgress = 0.18f;
-        Array.Clear(HoverProgress, 0, HoverProgress.Length);
-        previousLeft = Main.mouseLeft;
-        previousRight = Main.mouseRight;
-        SoundEngine.PlaySound(SoundID.MenuOpen with { Volume = 0.6f });
+
+        if (!freshLeft || hovered < 0)
+            return;
+
+        Main.mouseLeftRelease = false;
+        Activate(owner, hovered);
     }
 
-    private static CompanionInstance ResolveTarget(Player owner)
-    {
-        CompanionInstance bySlot = CompanionEntitySystem.GetBySlot(targetSlot);
-        if (bySlot is not null && bySlot.OwnerWhoAmI == owner.whoAmI && bySlot.ProfileId == targetProfileId)
-            return bySlot;
-        return CompanionEntitySystem.FindByProfile(owner.whoAmI, targetProfileId);
-    }
+    private static bool CanIssueOrders(Player owner) =>
+        CompanionRuntimePolicy.CanRunSyntheticPlayers && owner is { active: true, dead: false };
 
-    private static void HandleTopSector(Player owner, CompanionInstance target, int sector)
+    private static void CompletePlacement(Player owner)
     {
-        if (!target.TryGetContext(out _, out CompanionProfile profile))
+        int[] ids = placementTargets;
+        bool summon = placementSummon;
+        Close();
+        if (!CanIssueOrders(owner))
+            return;
+
+        Vector2 position;
+        PlayerInput.SetZoom_MouseInWorld();
+        try
         {
+            position = Main.MouseWorld;
+        }
+        finally
+        {
+            PlayerInput.SetZoom_UI();
+        }
+
+        if (!summon)
+            CompanionSquad.PlaceWaypoint(owner, ids, position);
+        else if (ids.Length == 0)
+            CompanionSquad.SummonNext(owner, position);
+        else
+            CompanionSquad.SummonSelected(owner, ids, position);
+    }
+
+    private static int SectorCount() => page switch
+    {
+        Page.Main => TopSectorCount,
+        Page.Modes => CompanionModeRules.WheelOrder.Length,
+        Page.Building => BuildModes.Length + 1,
+        Page.Work => CompanionCommandRules.WorkOrder.Length + 1,
+        _ => 5
+    };
+
+    private static readonly CompanionBuildMode[] BuildModes =
+        [CompanionBuildMode.SmartBuild, CompanionBuildMode.DefensiveBuild, CompanionBuildMode.BattlePlatform];
+
+    private static CompanionProfile FirstTarget(Player owner, int[] ids) => ids.Length == 0 ? null :
+        owner.GetModPlayer<CompanionPlayer>().GetProfile(ids[0]);
+
+    private static void Activate(Player owner, int sector)
+    {
+        if (!CanIssueOrders(owner))
+        {
+            CompanionSquad.Report("SingleplayerOnly");
+            return;
+        }
+
+        int[] ids = CompanionManagerPanel.SelectedIds(owner);
+        if (page == Page.Main)
+        {
+            switch (sector)
+            {
+                case 0: CompanionManagerPanel.Open(); break;
+                case 1: BeginSummonPlacement(owner, CompanionManagerPanel.SelectedIds(owner, activeOnly: false)); break;
+                case 2: break;
+                case 3: BeginWaypointPlacement(owner); break;
+                case 4: SetPage(Page.Modes); break;
+                case 5: SetPage(Page.Building); break;
+                case 6: SetPage(Page.Work); break;
+                case 7: CompanionManagerPanel.SelectActive(owner); break;
+            }
+            return;
+        }
+
+        if (page == Page.Building && sector == BuildModes.Length)
+        {
+            CompanionSquad.ToggleBuild(owner, ids);
             Close();
             return;
         }
 
-        switch (sector)
+        if (ids.Length == 0)
         {
-            case 0: // a short click never recalls
+            CompanionSquad.Report("Roster.SelectFirst");
+            return;
+        }
+
+        switch (page)
+        {
+            case Page.Modes:
+                CompanionSquad.SetMode(owner, ids, CompanionModeRules.WheelOrder[sector]);
                 Close();
-                return;
-            case 1:
+                break;
+            case Page.Building:
+                CompanionSquad.AssignBuild(owner, ids, BuildModes[sector]);
+                SetPage(Page.Building);
+                break;
+            case Page.Work:
+                if (sector < CompanionCommandRules.WorkOrder.Length)
+                    ApplyAdvanced(owner, ids, sector, changeWork: true);
+                SetPage(Page.Orders);
+                break;
+            case Page.Orders:
+                ApplyAdvanced(owner, ids, sector, changeWork: false);
                 Close();
-                CompanionUISystem.Open(target.Slot);
-                return;
-            case 2: // work mode
-                workLayer = true;
-                hovered = -1;
-                lastHovered = -1;
-                Array.Clear(HoverProgress, 0, HoverProgress.Length);
-                return;
-            case >= 3 and <= 7:
-                if (CompanionCommandRules.ApplyCommand(profile, sector - 3, owner, target))
-                {
-                    string command = CompanionCommandRules.CommandName(profile, sector - 3);
-                    Main.NewText(T("WheelCommandChanged", profile.Name, command),
-                        CompanionCommandRules.WorkTint(profile.WorkMode));
-                }
-                Close();
-                return;
+                break;
         }
     }
 
-    private static void SelectWorkMode(Player owner, CompanionInstance target, int sector)
+    private static void ApplyAdvanced(Player owner, int[] ids, int sector, bool changeWork)
     {
-        if (sector < 0 || sector >= CompanionCommandRules.WorkOrder.Length ||
-            !target.TryGetContext(out _, out CompanionProfile profile))
+        CompanionPlayer data = owner.GetModPlayer<CompanionPlayer>();
+        CompanionWorkMode displayedWork = FirstTarget(owner, ids).WorkMode;
+        if (!changeWork && sector >= CompanionCommandRules.CommandCount(displayedWork))
             return;
-        CompanionWorkMode mode = CompanionCommandRules.WorkOrder[sector];
-        CompanionCommandRules.SelectWorkMode(profile, mode, owner, target);
-        Main.NewText(T("WheelWorkChanged", profile.Name, CompanionCommandRules.WorkName(mode)),
-            CompanionCommandRules.WorkTint(mode));
+
+        var builders = new System.Collections.Generic.HashSet<int>();
+        foreach (int id in ids)
+        {
+            CompanionProfile profile = data.GetProfile(id);
+            CompanionInstance companion = CompanionSquad.Find(owner, id);
+            if (changeWork)
+                CompanionCommandRules.SelectWorkMode(profile, CompanionCommandRules.WorkOrder[sector], owner, companion);
+            else if (profile.WorkMode == displayedWork)
+                CompanionCommandRules.ApplyCommand(profile, sector, owner, companion);
+            else
+                continue;
+
+            if (profile.WorkMode == CompanionWorkMode.Building && profile.BuildingCommand != BuildingCommand.Destruction)
+                builders.Add(id);
+        }
+        if (builders.Count > 0)
+        {
+            data.Builders = builders;
+            CompanionBuildingSystem.CancelAll(owner);
+            CompanionBuildingSystem.ResetSmartObservation(owner);
+        }
     }
 
     private static int HoveredSector(int count)
@@ -255,14 +341,18 @@ public static class PhantomCommandWheel
 
     private static void DrawCore()
     {
+        if (placementTargets is not null)
+        {
+            DrawCenteredFit(R(placementSummon ? "PlaceSummon" : "PlaceBeacon"),
+                Main.MouseScreen + new Vector2(0, -28), Color.White, 0.84f, Main.screenWidth - 20);
+            return;
+        }
         if (!active)
             return;
         Player owner = Main.LocalPlayer;
-        CompanionInstance target = ResolveTarget(owner);
-        if (target is null || !target.TryGetContext(out _, out CompanionProfile profile))
-            return;
-
-        int count = workLayer ? CompanionCommandRules.WorkOrder.Length : TopSectorCount;
+        int[] ids = CompanionRuntimePolicy.CanRunSyntheticPlayers ? CompanionManagerPanel.SelectedIds(owner) : [];
+        CompanionProfile profile = FirstTarget(owner, ids);
+        int count = SectorCount();
         Vector2 center = WheelCenter();
         float reveal = MathHelper.SmoothStep(0f, 1f, openProgress);
         float revealScale = MathHelper.Lerp(0.86f, 1f, reveal);
@@ -275,7 +365,7 @@ public static class PhantomCommandWheel
 
         for (int sector = 0; sector < count; sector++)
         {
-            Color tint = SectorTint(profile, sector, workLayer);
+            Color tint = SectorTint(sector);
             float hover = HoverProgress[sector];
             Color fill = Color.Lerp(new Color(13, 20, 34, 215), tint, 0.20f + hover * 0.40f) * opacity;
             float sectorInner = inner - hover * 4f;
@@ -304,7 +394,7 @@ public static class PhantomCommandWheel
             float centerAngle = -MathHelper.PiOver2 + i * sectorAngle;
             Vector2 tickDirection = centerAngle.ToRotationVector2();
             DrawLine(center + tickDirection * (outer + 3f), center + tickDirection * (outer + 10f),
-                SectorTint(profile, i, workLayer) * opacity, 2.5f);
+                SectorTint(i) * opacity, 2.5f);
         }
 
         for (int sector = 0; sector < count; sector++)
@@ -313,28 +403,35 @@ public static class PhantomCommandWheel
             float hover = HoverProgress[sector];
             Vector2 labelPosition = center + angle.ToRotationVector2() *
                 ((inner + outer) * 0.5f + hover * 4f);
-            string label = SectorLabel(profile, sector, workLayer);
+            string label = SectorLabel(owner, profile, sector);
             float maxWidth = MathF.Max(72f, 2f * ((inner + outer) * 0.5f) * MathF.Sin(sectorAngle * 0.37f));
             DrawCenteredFit(label, labelPosition,
-                Color.Lerp(Color.White, SectorTint(profile, sector, workLayer), 0.42f - hover * 0.30f) * opacity,
+                Color.Lerp(Color.White, SectorTint(sector), 0.42f - hover * 0.30f) * opacity,
                 0.84f + hover * 0.05f, maxWidth);
         }
 
         DrawFilledSector(center, 0f, inner - 5f, 0f, MathHelper.TwoPi,
             new Color(8, 14, 25, 246) * opacity, 144);
-        DrawCircle(center, inner - 5f, CompanionCommandRules.WorkTint(profile.WorkMode) * (0.55f * opacity), 2.5f, 128);
-        Texture2D staffTexture = TextureAssets.Item[ItemID.MagicMissile].Value;
-        Main.spriteBatch.Draw(staffTexture, center + new Vector2(0f, -39f), null, Color.White * opacity,
-            0f, staffTexture.Size() * 0.5f, 0.82f, SpriteEffects.None, 0f);
-        string title = workLayer ? T("WheelChooseWork") : profile.Name;
-        string subtitle = workLayer
-            ? T("WheelChooseWorkHint")
-            : T("WheelCurrentWork", CompanionCommandRules.WorkName(profile.WorkMode));
+        DrawCircle(center, inner - 5f, new Color(145, 220, 225) * (0.55f * opacity), 2.5f, 128);
+        int staffType = ModContent.ItemType<Content.PhantomStaff>();
+        Main.instance.LoadItem(staffType);
+        Texture2D staffTexture = TextureAssets.Item[staffType].Value;
+        Main.spriteBatch.Draw(staffTexture, center + new Vector2(0f, -34f), null, Color.White * opacity,
+            0f, staffTexture.Size() * 0.5f, 0.72f, SpriteEffects.None, 0f);
+        string title = ids.Length switch { 0 => R("NoTargets"), 1 => profile.Name, _ => R("Selected", ids.Length) };
+        string subtitle = page switch
+        {
+            Page.Modes => R("Modes"),
+            Page.Building => CompanionSquad.BuildName(owner.GetModPlayer<CompanionPlayer>().BuildMode),
+            Page.Work => R("Work"),
+            Page.Orders when profile is not null => CompanionCommandRules.WorkName(profile.WorkMode),
+            _ => R("RightClose")
+        };
         DrawCenteredFit(title, center + new Vector2(0f, -5f), Color.White * opacity, 0.9f, (inner - 18f) * 1.7f);
         DrawCenteredFit(subtitle, center + new Vector2(0f, 20f), new Color(145, 220, 225) * opacity,
             0.67f, (inner - 16f) * 1.72f);
 
-        if (!workLayer && hovered == 0)
+        if (page == Page.Main && hovered == 2)
         {
             float progress = MathHelper.Clamp(recallTicks / (float)RecallHoldTicks, 0f, 1f);
             Rectangle back = new((int)(center.X - 58f), (int)(center.Y + 36f), 116, 8);
@@ -346,32 +443,26 @@ public static class PhantomCommandWheel
         }
     }
 
-    private static string SectorLabel(CompanionProfile profile, int sector, bool lowerLayer)
+    private static string SectorLabel(Player owner, CompanionProfile profile, int sector) => page switch
     {
-        if (lowerLayer)
-            return CompanionCommandRules.WorkName(CompanionCommandRules.WorkOrder[sector]);
-        return sector switch
-        {
-            0 => T("WheelRecall"),
-            1 => T("WheelBackpack"),
-            2 => T("WheelSwitchWork", CompanionCommandRules.WorkName(profile.WorkMode)),
-            >= 3 and <= 7 => CompanionCommandRules.CommandName(profile, sector - 3),
-            _ => string.Empty
-        };
-    }
+        Page.Main => R(MainLabels[sector]),
+        Page.Modes => CompanionModeRules.Name(CompanionModeRules.WheelOrder[sector]),
+        Page.Building => sector < BuildModes.Length ? CompanionSquad.BuildName(BuildModes[sector]) :
+            R(owner.GetModPlayer<CompanionPlayer>().BuildTacticActive ? "StopBuild" : "StartBuild"),
+        Page.Work => sector < CompanionCommandRules.WorkOrder.Length
+            ? CompanionCommandRules.WorkName(CompanionCommandRules.WorkOrder[sector]) : R("Orders"),
+        _ => profile is null ? R("SelectFirst") : CompanionCommandRules.CommandName(profile, sector)
+    };
 
-    private static Color SectorTint(CompanionProfile profile, int sector, bool lowerLayer)
+    private static Color SectorTint(int sector) => page switch
     {
-        if (lowerLayer)
-            return CompanionCommandRules.WorkTint(CompanionCommandRules.WorkOrder[sector]);
-        return sector switch
-        {
-            0 => new Color(245, 100, 100),
-            1 => new Color(120, 205, 245),
-            2 => CompanionCommandRules.WorkTint(profile.WorkMode),
-            _ => new Color(175, 155, 235)
-        };
-    }
+        Page.Modes => CompanionModeRules.Tint(CompanionModeRules.WheelOrder[sector]),
+        Page.Work when sector < CompanionCommandRules.WorkOrder.Length =>
+            CompanionCommandRules.WorkTint(CompanionCommandRules.WorkOrder[sector]),
+        Page.Main when sector == 2 => new Color(245, 100, 100),
+        Page.Main when sector == 3 => new Color(245, 207, 115),
+        _ => new Color(120, 205, 245)
+    };
 
     private static void DrawFilledSector(Vector2 center, float inner, float outer,
         float startAngle, float angleSpan, Color color, int samples = SamplesPerSector)
@@ -427,13 +518,19 @@ public static class PhantomCommandWheel
 
     private static Vector2 WheelCenter()
     {
-        return Main.LocalPlayer.Center - Main.screenPosition;
+        float margin = OuterRadius() + 11f;
+        Vector2 center = Vector2.Transform(Main.LocalPlayer.Center - Main.screenPosition,
+            Main.GameViewMatrix.TransformationMatrix) / Main.UIScale;
+        return new Vector2(MathHelper.Clamp(center.X, margin, Math.Max(margin, Main.screenWidth - margin)),
+            MathHelper.Clamp(center.Y, margin, Math.Max(margin, Main.screenHeight - margin)));
     }
 
     private static float RadiusScale() => MathHelper.Clamp(
         MathF.Min(Main.screenWidth, Main.screenHeight) / (DesignedOuterRadius * 2f + 36f), 0.62f, 1f);
     private static float OuterRadius() => DesignedOuterRadius * RadiusScale();
     private static float InnerRadius() => DesignedInnerRadius * RadiusScale();
+    private static string R(string key, params object[] args) => CompanionManagerPanel.R(key, args);
+
     private static string T(string key, params object[] args) =>
         Language.GetTextValue($"Mods.MoreAIPlayer.CompanionCommand.{key}", args);
 }

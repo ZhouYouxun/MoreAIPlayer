@@ -71,6 +71,11 @@ Mods: {
 					Tooltip: Ещё один способ открыть рюкзак; равнозначен прямому нажатию на его вкладку.
 				}
 
+				HideCompanionQuickBar: {
+					// Label: Hide ordinary companion portrait bar
+					// Tooltip: The staff roster and global command wheel remain accessible.
+				}
+
 				AllowDraggingCompanionTabs: {
 					Label: "[i:HandOfCreation] Перетаскивать группу вкладок спутников"
 					Tooltip: Удерживайте и перетаскивайте любую вкладку спутника, чтобы переместить всю группу. Положение сохраняется при отпускании. Отключение закрепляет сохранённое положение; короткое нажатие по-прежнему открывает рюкзак.
@@ -131,15 +136,18 @@ Mods: {
 		Items: {
 			PhantomStaff: {
 				// DisplayName: Phantom Staff
-				/* Tooltip:
-					'''
-					Swing the staff: summon or recall its bound companion near you
-					Right click: open the bound companion's backpack while summoned
-					The first time it enters your inventory, it receives your next number and binds to you
-					A staff owned by someone else is disabled; right-click it in the inventory to transfer it without resetting the companion
-					With this staff in your inventory, press the Command Wheel key to command the first summoned staff
-					Each staff always corresponds to one companion. The original books remain fully usable.
-					''' */
+				// Swing: Left click to summon the next companion in your roster
+				// Roster: Right click to open the roster, create companions, and select a squad
+				// Wheel: Press [{0}] to open the command wheel even without the staff
+				// Details: Hold Shift for beacon, construction, and rescue controls
+				// Orders: Use the roster for targeted spawning, group orders, and equipment
+				// Beacon: Choose the beacon command, then left click a location for your squad to guard
+				// Build: Supports Smart Build, Defensive Build, and Battle Platform tactics
+				// Rescue: Double press [{0}] to call deployed companions to your side
+				// Import: Right click the legacy staff in your inventory to recover its stored companion
+				// RescueDefaultKey: Right mouse button
+				// UnboundKey: Unbound
+				// Tooltip: ""
 			}
 
 			DamageTestDummy: {
@@ -161,8 +169,8 @@ Mods: {
 				Updates: Я буду продолжать обновлять его, улучшать спутников и исправлять проблемы, о которых сообщают игроки.
 				Compatibility: Популярное оружие из крупных модов со временем получит отдельную поддержку совместимости.
 				Complexity: Похожее оружие может иметь совершенно разные внутренние механики, поэтому некоторым экземплярам требуется гораздо больше времени для безопасной поддержки. Спасибо за терпение.
-				BetaControlsFirstLine: В этой бета-версии сейчас есть два способа управления: шесть книг или Призрачный посох с колесом команд.
-				BetaControlsSecondLine: Выберите удобный вариант; позже управление будет упрощено и приведено в порядок.
+				// BetaControlsFirstLine: Manage ordinary companions with the staff roster and global wheel.
+				// BetaControlsSecondLine: Hunter, automation, scaling, and developer functions use their own books.
 				Tooltip: Сведения о разработке и параметрах конфигурации.
 			}
 
@@ -276,6 +284,11 @@ Mods: {
 			PlayerScaleBook: {
 				DisplayName: Книга кристальной матрицы
 				Tooltip: "[Только для веселья] ПКМ: открыть матрицу и выбрать масштаб. ЛКМ: применить его; нажмите снова, чтобы вернуться к 1×."
+			}
+
+			RetiredCompanionBook: {
+				// DisplayName: Retired Companion Book
+				// Tooltip: ""
 			}
 		}
 
@@ -450,6 +463,39 @@ Mods: {
 		}
 
 		CompanionCommand: {
+			Roster: {
+				// AllDeployed: All roster companions are deployed. Create a new companion in the roster.
+				// SelectFirst: Select a deployed companion first.
+				// Imported: The legacy staff's companion has been added to the roster.
+				// DefaultTargets: Orders target all deployed companions by default
+				// Selected: "{0} companions selected"
+				// Empty: The roster is empty. Create a companion or use the staff to summon one.
+				// Stored: Stored
+				// Reviving: Reviving
+				// Deployed: Deployed
+				// Summon: Summon
+				// Dismiss: Recall
+				// Gear: Gear
+				// Page: Page {0} / {1}
+				// All: Select deployed
+				// Clear: Clear selection
+				// Create: Create companion
+				// SummonAt: Summon at cursor
+				// Modes: Companion modes
+				// Beacon: Place or clear beacon
+				// Building: Build tactics
+				// Roster: Companion roster
+				// HoldDismiss: Hold to recall
+				// Work: Work orders
+				// Orders: View current orders
+				// StartBuild: Start construction
+				// StopBuild: Stop construction
+				// PlaceSummon: Left click to place a summon  ·  Right click to cancel
+				// PlaceBeacon: Left click to place or clear the beacon  ·  Right click to exit
+				// NoTargets: No deployed targets
+				// RightClose: Right click to go back or close
+			}
+
 			// StaffUnbound: This Phantom Staff has not chosen a companion yet. Left click once to bind it.
 			// StaffNotSummoned: Summon this staff's companion before opening its backpack.
 			// StaffUnboundTooltip: Unbound - left click to choose or create a companion
